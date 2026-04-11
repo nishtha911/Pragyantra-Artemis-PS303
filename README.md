@@ -90,4 +90,4 @@ Ensure you have the following keys in your `.env` files:
 ---
 
 ## 📜 License
-This project is part of the **Pragyantra Artemis PS303** challenge. All rights reserved.
+This project is part of the **Pragyantra Hackathon** challenge. All rights reserved.
