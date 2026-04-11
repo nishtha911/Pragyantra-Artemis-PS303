@@ -1,7 +1,7 @@
-# LearnIQ 🧠
+# Arivon 🧠
 ### AI-Powered Adaptive Learning & Skill Development Platform
 
-LearnIQ is a cutting-edge educational platform that leverages AI to create personalized, non-linear learning journeys. By mapping knowledge through dynamic graphs and using advanced cognitive science (Bloom's Taxonomy, FSRS), LearnIQ adapts in real-time to each student's unique pace and misconceptions.
+Arivon is a cutting-edge educational platform that leverages AI to create personalized, non-linear learning journeys. By mapping knowledge through dynamic graphs and using advanced cognitive science (Bloom's Taxonomy, FSRS), Arivon adapts in real-time to each student's unique pace and misconceptions.
 
 ---
 
