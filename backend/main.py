@@ -630,13 +630,16 @@ async def _load_user_state(session_id: str) -> dict[str, Any] | None:
     user_doc["graph_state"] = normalized_graph_state
 
     unresolved_cursor = misconceptions.find({"session_id": session_id, "resolved": False})
+    history_cursor = misconceptions.find({"session_id": session_id}).sort("detected_at", -1)
     fsrs_cursor = fsrs_states.find({"session_id": session_id})
     unresolved = await unresolved_cursor.to_list(length=500)
+    history = await history_cursor.to_list(length=500)
     fsrs = await fsrs_cursor.to_list(length=500)
 
     return {
         "user": _serialize_document(user_doc),
         "unresolved_misconceptions": _serialize_document(unresolved),
+        "misconception_history": _serialize_document(history),
         "fsrs_states": _serialize_document(fsrs),
     }
 

@@ -37,6 +37,7 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
     fsrsStates,
     misconceptionHistory,
     sessionCreatedAt,
+    customGraph,
     setScreen,
   } = useLearnIQStore(
     useShallow((state) => ({
@@ -48,9 +49,12 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
       fsrsStates: state.fsrsStates,
       misconceptionHistory: state.misconceptionHistory,
       sessionCreatedAt: state.sessionCreatedAt,
+      customGraph: state.customGraph,
       setScreen: state.setScreen,
     })),
   );
+
+  const nodesForShields = customGraph ? Object.values(customGraph) : getAllNodes();
 
   const fallbackStartMs = sessionCreatedAt ? new Date(sessionCreatedAt).getTime() : Date.now();
   const fallbackElapsedDays = Math.max(0, (Date.now() - fallbackStartMs) / (1000 * 60 * 60 * 24));
@@ -70,6 +74,7 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
       id: typeof typed._id === "string" ? typed._id : `${Math.random()}`,
       name: typeof typed.misconception_name === "string" ? typed.misconception_name : "Unlabeled",
       nodeTitle: typeof typed.node_title === "string" ? typed.node_title : "Unknown",
+      resolved: typed.resolved === true,
     };
   });
 
@@ -168,7 +173,7 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
             <h3 className="text-sm font-semibold text-zinc-200">Memory Shields</h3>
           </div>
           <div className="grid grid-cols-3 gap-3 sm:grid-cols-5">
-            {getAllNodes().map((node) => {
+            {nodesForShields.map((node) => {
               const fsrs = fsrsStates[node.id];
               const retention = fsrs ? computeMemoryShield(fsrs.stability, fsrs.lastReviewedAt) : fallbackRetention;
               const stroke = shieldColor(retention);
@@ -176,7 +181,6 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
               const circumference = 2 * Math.PI * radius;
               const dashOffset = circumference - (Math.max(0, Math.min(100, retention)) / 100) * circumference;
               const displayTitle = node.title.length > 14 ? `${node.title.slice(0, 14)}...` : node.title;
-              const shortTitle = node.title.length > 14 ? `${node.title.slice(0, 14)}…` : node.title;
 
               return (
                 <div
@@ -224,8 +228,19 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
                   key={item.id}
                   className="flex items-center justify-between rounded-xl border border-white/[0.05] bg-white/[0.015] px-4 py-2.5 transition-all hover:border-white/[0.1]"
                 >
-                  <span className="text-sm font-medium text-zinc-200">{item.name}</span>
-                  <span className="text-xs text-zinc-500">{item.nodeTitle}</span>
+                  <div className="min-w-0">
+                    <span className="block truncate text-sm font-medium text-zinc-200">{item.name}</span>
+                    <span className="text-xs text-zinc-500">{item.nodeTitle}</span>
+                  </div>
+                  <span
+                    className={`ml-3 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                      item.resolved
+                        ? "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                        : "border border-amber-500/30 bg-amber-500/10 text-amber-300"
+                    }`}
+                  >
+                    {item.resolved ? "Resolved" : "Active"}
+                  </span>
                 </div>
               ))}
             </div>

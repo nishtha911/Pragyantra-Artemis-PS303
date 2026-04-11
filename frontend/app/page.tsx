@@ -1,6 +1,6 @@
 "use client";
 
-import { SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
+import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import { BookOpen, Bot, ChevronRight, LayoutDashboard, Network, ShieldCheck, Sparkles } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
@@ -17,6 +17,29 @@ import { useLearnIQStore } from "../lib/store";
 import { useShallow } from "zustand/react/shallow";
 
 type ProtectedView = "graph" | "grill" | "summary" | "dashboard" | "mentor";
+
+const CLERK_SESSION_MAP_KEY = "learniq-clerk-session-map-v1";
+
+function readSessionMap(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(CLERK_SESSION_MAP_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== "object" || parsed === null) return {};
+    return Object.entries(parsed as Record<string, unknown>).reduce<Record<string, string>>((acc, [k, v]) => {
+      if (typeof v === "string" && v.trim()) acc[k] = v;
+      return acc;
+    }, {});
+  } catch {
+    return {};
+  }
+}
+
+function writeSessionMap(map: Record<string, string>): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(CLERK_SESSION_MAP_KEY, JSON.stringify(map));
+}
 
 function isProtectedView(view: string): view is ProtectedView {
   return view === "graph" || view === "grill" || view === "summary" || view === "dashboard" || view === "mentor";
@@ -217,7 +240,8 @@ function Navbar({
  * Main LearnIQ screen router with Clerk auth guarding and persistent navbar.
  */
 function HomePageContent() {
-  const { isLoaded, isSignedIn } = useAuth();
+  const { isLoaded, isSignedIn, userId } = useAuth();
+  const { signOut } = useClerk();
   const searchParams = useSearchParams();
   const {
     screen,
@@ -236,6 +260,7 @@ function HomePageContent() {
     startGrill,
     isLoading,
     loadUserState,
+    resetSession,
   } = useLearnIQStore(
     useShallow((state) => ({
       screen: state.screen,
@@ -254,9 +279,11 @@ function HomePageContent() {
       startGrill: state.startGrill,
       isLoading: state.isLoading,
       loadUserState: state.loadUserState,
+      resetSession: state.resetSession,
     })),
   );
   const [isDomainMenuOpen, setIsDomainMenuOpen] = useState(false);
+  const [restoredForUserId, setRestoredForUserId] = useState<string | null>(null);
 
   const unresolvedNodeIds = useMemo(() => {
     const ids = misconceptionHistory
@@ -273,6 +300,39 @@ function HomePageContent() {
   }, [misconceptionHistory]);
 
   const viewParam = searchParams?.get("view") ?? "";
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!isSignedIn || !userId) {
+      setRestoredForUserId(null);
+      return;
+    }
+
+    if (restoredForUserId === userId) return;
+
+    const map = readSessionMap();
+    const mappedSessionId = map[userId];
+
+    if (mappedSessionId) {
+      if (sessionId !== mappedSessionId) {
+        void loadUserState(mappedSessionId);
+      }
+    } else if (sessionId) {
+      // Persisted session belongs to a different signed-in Clerk user.
+      resetSession();
+    }
+
+    setRestoredForUserId(userId);
+  }, [isLoaded, isSignedIn, userId, restoredForUserId, sessionId, loadUserState, resetSession]);
+
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn || !userId || !sessionId) return;
+    const map = readSessionMap();
+    if (map[userId] === sessionId) return;
+    map[userId] = sessionId;
+    writeSessionMap(map);
+  }, [isLoaded, isSignedIn, userId, sessionId]);
+
   useEffect(() => {
     if (isSignedIn && isProtectedView(viewParam)) {
       setScreen(viewParam);
@@ -309,6 +369,15 @@ function HomePageContent() {
   if (!sessionId && screen === "onboarding") {
     return (
       <div className="min-h-screen px-4 py-8">
+        <div className="mx-auto mb-4 flex w-full max-w-2xl justify-start">
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-3 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-white"
+          >
+            ← Back to Landing
+          </button>
+        </div>
         <AriaChatOnboarding
           onComplete={async (profile) => {
             await initSession({
