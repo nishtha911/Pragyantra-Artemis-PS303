@@ -53,7 +53,7 @@ try:
         session_set,
     )  # noqa: session_get intentionally not imported
     from backend.haystack_client import haystack_client
-    from backend.knowledge_graph import KNOWLEDGE_GRAPH, get_all_nodes, get_node
+    from backend.knowledge_graph import KNOWLEDGE_GRAPH, get_all_nodes, get_node, get_node_from_dynamic
     from backend.models import (
         APIResponse,
         AssessRequest,
@@ -63,6 +63,7 @@ try:
         GrillRequest,
         GrillStartRequest,
         InitSessionRequest,
+        GraphGenerateRequest,
         MentorRequest,
         QuestionRequest,
         TextSpeakRequest,
@@ -77,6 +78,8 @@ try:
         QUESTION_SYSTEM_PROMPT,
         QUESTION_USER_TEMPLATE,
         TIMESTAMP_USER_TEMPLATE,
+        GRAPH_GENERATOR_SYSTEM_PROMPT,
+        GRAPH_GENERATOR_USER_TEMPLATE,
     )
     from backend.youtube_client import fetch_youtube_resources
 except ModuleNotFoundError:
@@ -110,7 +113,7 @@ except ModuleNotFoundError:
         session_set,
     )  # noqa: session_get intentionally not imported
     from haystack_client import haystack_client
-    from knowledge_graph import KNOWLEDGE_GRAPH, get_all_nodes, get_node
+    from knowledge_graph import KNOWLEDGE_GRAPH, get_all_nodes, get_node, get_node_from_dynamic
     from models import (
         APIResponse,
         AssessRequest,
@@ -120,6 +123,7 @@ except ModuleNotFoundError:
         GrillRequest,
         GrillStartRequest,
         InitSessionRequest,
+        GraphGenerateRequest,
         MentorRequest,
         QuestionRequest,
         TextSpeakRequest,
@@ -134,13 +138,15 @@ except ModuleNotFoundError:
         QUESTION_SYSTEM_PROMPT,
         QUESTION_USER_TEMPLATE,
         TIMESTAMP_USER_TEMPLATE,
+        GRAPH_GENERATOR_SYSTEM_PROMPT,
+        GRAPH_GENERATOR_USER_TEMPLATE,
     )
     from youtube_client import fetch_youtube_resources
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
-client = AsyncOpenAI()
+client = AsyncOpenAI(base_url="https://api.groq.com/openai/v1")
 
 
 @asynccontextmanager
@@ -281,6 +287,251 @@ def _parse_guru_output(raw_text: str) -> tuple[str, str]:
     return (raw_text.strip(), "RETRY")
 
 
+
+def _build_local_domain_graph(domain: str, goal: str) -> dict[str, dict[str, Any]]:
+    domain_key = domain.strip().lower()
+    slug = domain_key.replace(" ", "_") or "custom_domain"
+    if domain_key == "machine learning":
+        return KNOWLEDGE_GRAPH
+
+    templates: dict[str, list[str]] = {
+        "business": [
+            "Problem Framing",
+            "Customer Discovery",
+            "Market Research",
+            "Value Proposition",
+            "Business Model",
+            "Pricing Strategy",
+            "Go-To-Market",
+            "Unit Economics",
+            "Execution Metrics",
+            "Scale and Moats",
+        ],
+        "dsa": [
+            "Problem Modeling",
+            "Arrays and Strings",
+            "Hashing and Frequency",
+            "Stacks and Queues",
+            "Linked Lists",
+            "Trees and Traversals",
+            "Graphs and Search",
+            "Greedy Methods",
+            "Dynamic Programming",
+            "Complexity Tradeoffs",
+        ],
+        "system design": [
+            "Requirements and Constraints",
+            "Traffic and Load",
+            "Data Modeling",
+            "APIs and Contracts",
+            "Caching Layer",
+            "Storage Design",
+            "Consistency and Replication",
+            "Scaling Patterns",
+            "Reliability and Observability",
+            "Architecture Review",
+        ],
+        "web development": [
+            "HTML and Semantics",
+            "CSS Layouts",
+            "JavaScript Fundamentals",
+            "Component State",
+            "Client-Server Data Flow",
+            "Forms and Validation",
+            "Routing and Navigation",
+            "Performance Optimization",
+            "Security Basics",
+            "Deployment and Tooling",
+        ],
+    }
+    titles = templates.get(domain_key, [
+        f"{domain.strip() or 'Core'} Foundations",
+        f"{domain.strip() or 'Core'} Concepts",
+        f"{domain.strip() or 'Core'} Practice",
+        f"{domain.strip() or 'Core'} Patterns",
+        f"{domain.strip() or 'Core'} Analysis",
+        f"{domain.strip() or 'Core'} Application",
+        f"{domain.strip() or 'Core'} Debugging",
+        f"{domain.strip() or 'Core'} Optimization",
+        f"{domain.strip() or 'Core'} Evaluation",
+        f"{domain.strip() or 'Core'} Mastery",
+    ])
+    prereq_map: dict[int, list[int]] = {
+        1: [],
+        2: [1],
+        3: [1],
+        4: [2],
+        5: [2, 3],
+        6: [3],
+        7: [4, 5],
+        8: [5, 6],
+        9: [7],
+        10: [8, 9],
+    }
+    graph: dict[str, dict[str, Any]] = {}
+    for index, title in enumerate(titles, start=1):
+        node_id = f"{slug}_{index}"
+        prereqs = [f"{slug}_{prereq_index}" for prereq_index in prereq_map[index]]
+        graph[node_id] = {
+            "id": node_id,
+            "title": title,
+            "prereqs": prereqs,
+            "bloom_level": min(6, max(1, (index + 1) // 2)),
+            "domain": domain,
+            "position": {"x": 70 + ((index - 1) % 3) * 230, "y": 160 + ((index - 1) // 3) * 150},
+            "fallback": {
+                "question": f"Which idea best captures {title.lower()} in {domain}?",
+                "options": ["Core concept", "Implementation detail", "Edge case", "Historical note"],
+                "answer": "Core concept",
+                "explanation": f"{title} is a foundational concept in {domain}. Goal alignment: {goal or 'build a coherent learning path' }.",
+            },
+            "misconceptions": [
+                {
+                    "id": f"{node_id}_m1",
+                    "name": f"Confusing {title} with surface details",
+                    "trigger_keywords": [title.split()[0].lower()],
+                    "explanation": f"Learners often mistake {title.lower()} for implementation trivia instead of the underlying concept.",
+                    "micro_lesson": f"Focus on the purpose of {title.lower()} before memorizing examples.",
+                }
+            ],
+        }
+    return graph or KNOWLEDGE_GRAPH
+
+
+async def _generate_dynamic_graph(domain: str, goal: str) -> dict[str, Any]:
+    prompt = GRAPH_GENERATOR_USER_TEMPLATE.format(domain=domain, goal=goal)
+    try:
+        completion = await client.chat.completions.create(
+            model="llama3-70b-8192",
+            temperature=0.3,
+            messages=[
+                {"role": "system", "content": GRAPH_GENERATOR_SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+        )
+        raw = completion.choices[0].message.content
+        return _safe_json_loads(raw or "")
+    except Exception as e:
+        logger.error("Dynamic graph generation failed: %s", e)
+        return KNOWLEDGE_GRAPH
+
+
+def _normalize_graph_payload(payload: Any) -> dict[str, dict[str, Any]]:
+    """Normalize LLM output into a node-id keyed graph dictionary."""
+    if isinstance(payload, list):
+        nodes = payload
+    elif isinstance(payload, dict):
+        nodes = list(payload.values())
+    else:
+        return KNOWLEDGE_GRAPH
+
+    normalized: dict[str, dict[str, Any]] = {}
+    for index, node in enumerate(nodes, start=1):
+        if not isinstance(node, dict):
+            continue
+
+        node_id = node.get("id")
+        if not isinstance(node_id, str) or not node_id.strip():
+            node_id = f"dynamic_{index}"
+
+        normalized[node_id] = {
+            "id": node_id,
+            "title": str(node.get("title", node_id)),
+            "prereqs": list(node.get("prereqs", [])) if isinstance(node.get("prereqs"), list) else [],
+            "bloom_level": int(node.get("bloom_level", 1)),
+            "domain": str(node.get("domain", "")),
+            "position": node.get("position", {"x": 50 + (index - 1) * 220, "y": 200}),
+            "fallback": node.get(
+                "fallback",
+                {
+                    "question": "What does this concept mainly test?",
+                    "options": ["A", "B", "C", "D"],
+                    "answer": "A",
+                    "explanation": "Fallback generated locally.",
+                },
+            ),
+            "misconceptions": node.get("misconceptions", []),
+        }
+
+    return normalized or KNOWLEDGE_GRAPH
+
+
+async def _upsert_dynamic_graph(session_id: str, domain: str, graph: dict[str, dict[str, Any]]) -> None:
+    dynamic_graphs = get_collection("dynamic_graphs")
+    now = _now_utc()
+    await dynamic_graphs.update_one(
+        {"session_id": session_id, "domain": domain},
+        {
+            "$set": {
+                "session_id": session_id,
+                "domain": domain,
+                "nodes": graph,
+                "generated_at": now,
+                "expires_at": now + timedelta(days=7),
+            }
+        },
+        upsert=True,
+    )
+
+
+async def _persist_domain_graph(session_id: str, domain: str, graph: dict[str, dict[str, Any]]) -> None:
+    users = get_collection("users")
+    now = _now_utc()
+    await users.update_one(
+        {"session_id": session_id},
+        {
+            "$set": {
+                "knowledge_graph": graph,
+                "knowledge_graph_domain": domain,
+                "profile.domain": domain,
+                "mastery_map": {},
+                "confidence_map": {},
+                "graph_state": compute_graph_state({}, graph),
+                "metacognition": [],
+                "calibration_score": 0,
+                "calibration_rank": get_calibration_rank(0),
+                "nodes_completed": [],
+                "misconceptions_fixed": 0,
+                "grill_max_streak": 0,
+                "updated_at": now,
+            }
+        },
+    )
+
+
+async def _resolve_session_graph(session_id: str, domain: str | None = None) -> dict[str, dict[str, Any]]:
+    users = get_collection("users")
+    user_doc = await users.find_one({"session_id": session_id})
+    active_domain = domain or str((user_doc or {}).get("profile", {}).get("domain", "Machine Learning"))
+
+    if domain is None and user_doc and user_doc.get("knowledge_graph"):
+        return user_doc["knowledge_graph"]
+
+    dynamic_graphs = get_collection("dynamic_graphs")
+    cached = await dynamic_graphs.find_one(
+        {"session_id": session_id, "domain": active_domain, "expires_at": {"$gt": _now_utc()}},
+        sort=[("generated_at", -1)],
+    )
+    if cached and isinstance(cached.get("nodes"), dict):
+        return cached["nodes"]
+
+    if active_domain.strip().lower() != "machine learning":
+        profile = (user_doc or {}).get("profile", {})
+        goal = str(profile.get("goal", ""))
+        graph = _build_local_domain_graph(active_domain, goal)
+        await _upsert_dynamic_graph(session_id, active_domain, graph)
+        await _persist_domain_graph(session_id, active_domain, graph)
+        return graph
+
+    return KNOWLEDGE_GRAPH
+
+async def _get_user_graph(session_id: str) -> dict[str, Any]:
+    users = get_collection("users")
+    doc = await users.find_one({"session_id": session_id})
+    if doc and "knowledge_graph" in doc:
+        return doc["knowledge_graph"]
+    return KNOWLEDGE_GRAPH
+
 def _validate_question_payload(payload: dict[str, Any]) -> bool:
     """Validate generated question JSON fields."""
     question = payload.get("question")
@@ -316,9 +567,10 @@ async def _load_user_state(session_id: str) -> dict[str, Any] | None:
     if user_doc is None:
         return None
 
+    custom_graph = user_doc.get("knowledge_graph", KNOWLEDGE_GRAPH)
     normalized_graph_state = normalize_graph_state_map(user_doc.get("graph_state"))
     if not normalized_graph_state:
-        normalized_graph_state = compute_graph_state(dict(user_doc.get("mastery_map", {})), KNOWLEDGE_GRAPH)
+        normalized_graph_state = compute_graph_state(dict(user_doc.get("mastery_map", {})), custom_graph)
     user_doc["graph_state"] = normalized_graph_state
 
     unresolved_cursor = misconceptions.find({"session_id": session_id, "resolved": False})
@@ -379,12 +631,26 @@ async def health() -> dict[str, Any]:
 
 
 @app.get("/api/graph", response_model=APIResponse)
-async def graph() -> dict[str, Any]:
-    """Return all knowledge graph nodes."""
+async def graph(session_id: str | None = None, domain: str | None = None) -> dict[str, Any]:
+    """Return the active knowledge graph for a session and optional domain."""
     try:
+        if session_id:
+            graph_data = await _resolve_session_graph(session_id, domain)
+            return ok_response({"nodes": list(graph_data.values())})
         return ok_response({"nodes": get_all_nodes()})
     except Exception as e:
         logger.error("Graph route failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/graph/generate", response_model=APIResponse)
+async def graph_generate(request: GraphGenerateRequest) -> dict[str, Any]:
+    """Generate or fetch a cached graph for a session and domain."""
+    try:
+        graph_data = await _resolve_session_graph(request.session_id, request.domain)
+        return ok_response({"session_id": request.session_id, "domain": request.domain, "nodes": list(graph_data.values())})
+    except Exception as e:
+        logger.error("Graph generate route failed: %s", e, exc_info=True)
         return err_response(str(e))
 
 
@@ -396,10 +662,13 @@ async def init_session(request: InitSessionRequest) -> dict[str, Any]:
         session_id = str(uuid.uuid4())
         now = _now_utc()
         profile = _normalize_profile(request.profile)
-        graph_state = compute_graph_state({}, KNOWLEDGE_GRAPH)
+        custom_graph = await _resolve_session_graph(session_id, profile.get("domain", "Machine Learning"))
+        graph_state = compute_graph_state({}, custom_graph)
 
         user_doc: dict[str, Any] = {
             "session_id": session_id,
+            "knowledge_graph": custom_graph,
+            "knowledge_graph_domain": profile.get("domain", "Machine Learning"),
             "created_at": now,
             "updated_at": now,
             "profile": profile,
@@ -446,7 +715,8 @@ async def assess(request: AssessRequest) -> dict[str, Any]:
         confidence_map: dict[str, int] = dict(user_doc.get("confidence_map", {}))
 
         for answer in request.answers:
-            node = get_node(answer.node_id)
+            custom_graph = user_doc.get("knowledge_graph", KNOWLEDGE_GRAPH)
+            node = custom_graph.get(answer.node_id, KNOWLEDGE_GRAPH.get(answer.node_id, {}))
             mastery = calculate_mastery(answer.is_correct, answer.confidence)
             mastery_map[answer.node_id] = mastery
             confidence_map[answer.node_id] = answer.confidence
@@ -460,8 +730,8 @@ async def assess(request: AssessRequest) -> dict[str, Any]:
                 actual_score=ACTUAL_SCORE_MAP[mastery],
             )
 
-        graph_state = compute_graph_state(mastery_map, KNOWLEDGE_GRAPH)
-        metacognition = compute_metacognition(mastery_map, confidence_map, KNOWLEDGE_GRAPH)
+        graph_state = compute_graph_state(mastery_map, custom_graph)
+        metacognition = compute_metacognition(mastery_map, confidence_map, custom_graph)
         calibration_score = compute_calibration_score(metacognition)
         calibration_rank = get_calibration_rank(calibration_score)
 
@@ -502,7 +772,8 @@ async def assess(request: AssessRequest) -> dict[str, Any]:
 async def question(request: QuestionRequest) -> dict[str, Any]:
     """Generate and cache a question for the requested node and Bloom level."""
     try:
-        node = get_node(request.node_id)
+        custom_graph = await _get_user_graph(request.session_id)
+        node = custom_graph.get(request.node_id, KNOWLEDGE_GRAPH.get(request.node_id, {}))
         cache_input = f"{request.node_id}{request.bloom_level}{request.student_interest}"
         cache_key = f"llm:question:{hashlib.md5(cache_input.encode('utf-8')).hexdigest()}"
 
@@ -518,15 +789,14 @@ async def question(request: QuestionRequest) -> dict[str, Any]:
         )
 
         try:
-            async with asyncio.timeout(8.0):
-                completion = await client.chat.completions.create(
-                    model="gpt-4o",
+            completion = await asyncio.wait_for(client.chat.completions.create(
+                    model="llama3-70b-8192",
                     temperature=0.4,
                     messages=[
                         {"role": "system", "content": QUESTION_SYSTEM_PROMPT},
                         {"role": "user", "content": prompt},
                     ],
-                )
+                ), timeout=8.0)
             raw = completion.choices[0].message.content if completion.choices else ""
             parsed = _safe_json_loads(raw or "")
             if not isinstance(parsed, dict) or not _validate_question_payload(parsed):
@@ -548,7 +818,8 @@ async def grill_start(request: GrillStartRequest) -> dict[str, Any]:
     """Initialize a grill session document for a node."""
     try:
         sessions = get_collection("grill_sessions")
-        node = get_node(request.node_id)
+        custom_graph = await _get_user_graph(request.session_id)
+        node = custom_graph.get(request.node_id, KNOWLEDGE_GRAPH.get(request.node_id, {}))
         now = _now_utc()
         doc = {
             "session_id": request.session_id,
@@ -618,16 +889,23 @@ async def grill(request: GrillRequest) -> dict[str, Any]:
             previous_context=request.previous_context,
         )
 
+        messages = [{"role": "system", "content": GURU_SYSTEM_PROMPT}]
+        if session_doc and "rounds" in session_doc:
+            for past_round in session_doc["rounds"]:
+                messages.append({
+                    "role": "user", 
+                    "content": f"Student (round {past_round.get('round_num')}): {past_round.get('user_answer')}"
+                })
+                if past_round.get("guru_reply"):
+                    messages.append({"role": "assistant", "content": past_round["guru_reply"]})
+        messages.append({"role": "user", "content": prompt})
+
         try:
-            async with asyncio.timeout(8.0):
-                completion = await client.chat.completions.create(
-                    model="gpt-4o",
+            completion = await asyncio.wait_for(client.chat.completions.create(
+                    model="llama3-70b-8192",
                     temperature=0.3,
-                    messages=[
-                        {"role": "system", "content": GURU_SYSTEM_PROMPT},
-                        {"role": "user", "content": prompt},
-                    ],
-                )
+                    messages=messages,
+                ), timeout=8.0)
             raw = completion.choices[0].message.content if completion.choices else ""
             guru_reply, verdict = _parse_guru_output(raw or "")
         except Exception as e:
@@ -720,6 +998,7 @@ async def grill_complete(request: GrillCompleteRequest) -> dict[str, Any]:
                 last_confidence = int(tail["confidence"])
 
         final_verdict = request.final_verdict.lower()
+        custom_graph = user_doc.get("knowledge_graph", KNOWLEDGE_GRAPH)
         if final_verdict == "passed":
             mastery_map[request.node_id] = "mastered"
             if request.node_id not in nodes_completed:
@@ -732,8 +1011,8 @@ async def grill_complete(request: GrillCompleteRequest) -> dict[str, Any]:
         if isinstance(last_confidence, int):
             confidence_map[request.node_id] = last_confidence
 
-        graph_state = compute_graph_state(mastery_map, KNOWLEDGE_GRAPH)
-        metacognition = compute_metacognition(mastery_map, confidence_map, KNOWLEDGE_GRAPH)
+        graph_state = compute_graph_state(mastery_map, custom_graph)
+        metacognition = compute_metacognition(mastery_map, confidence_map, custom_graph)
         if not metacognition:
             metacognition = metacognition_existing
         calibration_score = compute_calibration_score(metacognition)
@@ -756,7 +1035,7 @@ async def grill_complete(request: GrillCompleteRequest) -> dict[str, Any]:
             },
         )
 
-        node_title = get_node(request.node_id)["title"]
+        node_title = custom_graph.get(request.node_id, KNOWLEDGE_GRAPH.get(request.node_id, {})).get("title", request.node_id)
         await insert_grill_performance(
             session_id=request.session_id,
             node_id=request.node_id,
@@ -833,8 +1112,7 @@ async def grill_voice(audio: UploadFile = File(...)) -> dict[str, Any]:
 
         file_tuple = (audio.filename or "recording.webm", blob, audio.content_type or "audio/webm")
         try:
-            async with asyncio.timeout(15.0):
-                result = await client.audio.transcriptions.create(model="whisper-1", file=file_tuple)
+            result = await asyncio.wait_for(client.audio.transcriptions.create(model="whisper-1", file=file_tuple), timeout=15.0)
         except Exception as e:
             logger.error("Whisper transcription failed: %s", e, exc_info=True)
             return err_response("Could not transcribe audio. Please type your answer instead.")
@@ -857,12 +1135,11 @@ async def grill_speak(request: TextSpeakRequest) -> StreamingResponse | JSONResp
             return JSONResponse(status_code=400, content=err_response("Text cannot be empty."))
 
         try:
-            async with asyncio.timeout(15.0):
-                speech = await client.audio.speech.create(
+            speech = await asyncio.wait_for(client.audio.speech.create(
                     model="tts-1",
                     voice="alloy",
                     input=text,
-                )
+                ), timeout=15.0)
             return StreamingResponse(speech.iter_bytes(), media_type="audio/mpeg")
         except Exception as e:
             logger.error("TTS generation failed: %s", e, exc_info=True)
@@ -876,7 +1153,8 @@ async def grill_speak(request: TextSpeakRequest) -> StreamingResponse | JSONResp
 async def explain(request: ExplainRequest) -> dict[str, Any]:
     """Classify misconception for a wrong answer, cache, and persist in MongoDB."""
     try:
-        node = get_node(request.node_id)
+        custom_graph = await _get_user_graph(request.session_id)
+        node = custom_graph.get(request.node_id, KNOWLEDGE_GRAPH.get(request.node_id, {}))
         answer_head = request.student_answer[:50]
         cache_input = f"{request.node_id}{answer_head}"
         cache_key = f"llm:explain:{hashlib.md5(cache_input.encode('utf-8')).hexdigest()}"
@@ -896,15 +1174,14 @@ async def explain(request: ExplainRequest) -> dict[str, Any]:
         )
 
         try:
-            async with asyncio.timeout(8.0):
-                completion = await client.chat.completions.create(
-                    model="gpt-4o",
+            completion = await asyncio.wait_for(client.chat.completions.create(
+                    model="llama3-70b-8192",
                     temperature=0.2,
                     messages=[
                         {"role": "system", "content": MISCONCEPTION_SYSTEM_PROMPT},
                         {"role": "user", "content": user_prompt},
                     ],
-                )
+                ), timeout=8.0)
             raw = completion.choices[0].message.content if completion.choices else ""
             parsed = _safe_json_loads(raw or "")
             if not isinstance(parsed, dict):
@@ -1045,7 +1322,18 @@ async def mentor(request: MentorRequest) -> dict[str, Any]:
         if not haystack_client.configured:
             return err_response("Mentor is not configured. Set Haystack environment variables first.")
 
-        result = await haystack_client.chat(request.question, history=[])
+        history: list[dict[str, Any]] = []
+        if request.session_id:
+            user_doc = await get_collection("users").find_one({"session_id": request.session_id})
+            if user_doc:
+                history.append(
+                    {
+                        "role": "system",
+                        "content": f"Student domain: {user_doc.get('profile', {}).get('domain', 'Unknown')}",
+                    }
+                )
+
+        result = await haystack_client.chat(request.question, history=history)
         if isinstance(result, dict) and result.get("error"):
             return err_response(str(result["error"]))
         return ok_response(result)

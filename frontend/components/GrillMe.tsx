@@ -35,6 +35,23 @@ const MAX_ROUNDS = 3;
 
 const CONFETTI_COLORS = ["#8b5cf6", "#6366f1", "#22d3ee", "#10b981", "#f59e0b", "#ec4899", "#f43f5e", "#3b82f6"];
 
+function getConfidenceEmoji(value: number): string {
+  switch (value) {
+    case 1:
+      return "😰";
+    case 2:
+      return "🤔";
+    case 3:
+      return "😐";
+    case 4:
+      return "😊";
+    case 5:
+      return "🧠";
+    default:
+      return "😐";
+  }
+}
+
 export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
   const {
     sessionId,
@@ -159,7 +176,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
         user_answer: userAnswer,
         confidence,
         round_num: round,
-        previous_context: "",
+        previous_context: `Description: ${node?.description || ""}. Misconceptions: ${JSON.stringify(node?.misconceptions || [])}`,
       });
 
       const passed = resp.passed === true;
@@ -260,6 +277,12 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
     void loadQuestion(nextRound);
   }
 
+  function retryAfterMisconception() {
+    setShowMisconceptionBanner(false);
+    setRound(1);
+    void loadQuestion(1);
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-void/95 backdrop-blur-xl">
       {/* ── Top Bar ── */}
@@ -317,7 +340,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
                     onClick={() => handleConfidenceSelect(c.value)}
                     className="group flex flex-col items-center gap-2 rounded-2xl border border-white/[0.06] bg-white/[0.02] px-5 py-4 transition-all duration-200 hover:border-violet-500/30 hover:bg-violet-500/5 hover:shadow-glow-violet"
                   >
-                    <span className="text-3xl transition-transform duration-200 group-hover:scale-110">{c.emoji}</span>
+                    <span className="text-3xl transition-transform duration-200 group-hover:scale-110">{getConfidenceEmoji(c.value)}</span>
                     <span className="text-[10px] font-medium text-zinc-500 group-hover:text-violet-300">{c.label}</span>
                   </button>
                 ))}
@@ -471,7 +494,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
           studentAnswer={lastStudentAnswer}
           correctAnswer={correctAnswer}
           confidence={confidence}
-          onRetry={handleRetry}
+          onRetry={retryAfterMisconception}
           onDismiss={() => {
             setShowMisconceptionBanner(false);
             void completeGrill({ nodeId, grillSessionId: activeGrillSessionId!, grillScore: 0, streakAchieved: 0, misconceptionDetected: true, roundsTaken: round, finalVerdict: "failed" });

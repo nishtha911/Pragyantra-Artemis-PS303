@@ -87,6 +87,10 @@ async def create_indexes() -> None:
     await db.fsrs_states.create_index([("session_id", 1), ("node_id", 1)], unique=True)
     await db.fsrs_states.create_index("next_review_at")
 
+    # dynamic_graphs: cached generated graphs with TTL cleanup
+    await db.dynamic_graphs.create_index([("session_id", 1), ("domain", 1)], unique=True)
+    await db.dynamic_graphs.create_index("expires_at", expireAfterSeconds=0)
+
     # youtube_cache: node_id for lookups, expires_at for cleanup queries
     await db.youtube_cache.create_index("node_id")
     await db.youtube_cache.create_index("expires_at")

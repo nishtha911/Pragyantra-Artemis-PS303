@@ -14,7 +14,7 @@ import ReactFlow, {
 import "reactflow/dist/style.css";
 
 import { computeGraphState } from "../lib/adaptive-logic";
-import { getAllNodes, KNOWLEDGE_GRAPH, type MasteryState, type NodeState } from "../lib/knowledge-graph";
+import { type MasteryState, type NodeState, type KnowledgeNode } from "../lib/knowledge-graph";
 import { useLearnIQStore } from "../lib/store";
 import { useShallow } from "zustand/react/shallow";
 
@@ -22,6 +22,7 @@ interface KnowledgeGraphProps {
   onNodeClick: (nodeId: string) => void;
   unresolvedNodeIds?: string[];
 }
+
 
 /* ── State‑derived visuals ── */
 function stateStyles(state: NodeState): {
@@ -150,22 +151,24 @@ const nodeTypes = { learnNode: LearnNode };
 
 /* ── Main Canvas ── */
 function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: KnowledgeGraphProps) {
-  const { graphState, masteryMap, calibrationScore, fsrsStates } = useLearnIQStore(
+  const { graphState, masteryMap, calibrationScore, fsrsStates, customGraph, activeDomain } = useLearnIQStore(
     useShallow((state) => ({
       graphState: state.graphState,
       masteryMap: state.masteryMap,
       calibrationScore: state.calibrationScore,
       fsrsStates: state.fsrsStates,
+      customGraph: state.customGraph,
+      activeDomain: state.activeDomain,
     })),
   );
 
   const lockedTimerRef = useRef<number | null>(null);
   const [lockedTooltipNodeId, setLockedTooltipNodeId] = useState<string | null>(null);
 
-  const allNodes = useMemo(() => getAllNodes(), []);
+  const allNodes = useMemo(() => Object.values(customGraph || {}), [customGraph]);
   const currentState = useMemo(
-    () => (Object.keys(graphState).length > 0 ? graphState : computeGraphState(masteryMap, KNOWLEDGE_GRAPH)),
-    [graphState, masteryMap],
+    () => (Object.keys(graphState).length > 0 ? graphState : computeGraphState(masteryMap, customGraph || {})),
+    [graphState, masteryMap, customGraph],
   );
 
   const unresolvedSet = useMemo(() => new Set(unresolvedNodeIds), [unresolvedNodeIds]);
@@ -195,6 +198,8 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
           id: `${pre}->${n.id}`,
           source: pre,
           target: n.id,
+          sourceHandle: null,
+          targetHandle: null,
           animated: currentState[n.id] === "in_progress",
           style: {
             stroke:
@@ -227,9 +232,16 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
 
   return (
     <div className="relative h-full w-full">
+      {/* Help Banner */}
+      <div className="absolute inset-x-0 top-4 z-20 flex justify-center pointer-events-none">
+        <div className="glass-card-sm animate-pulse-glow border-violet-500/30 px-6 py-2.5 text-xs font-semibold tracking-wide text-violet-300">
+          ✨ Click any glowing node to begin your Grill Session!
+        </div>
+      </div>
+
       {/* Locked tooltip */}
       {lockedTooltipNodeId && (
-        <div className="absolute inset-x-0 top-4 z-30 flex justify-center">
+        <div className="absolute inset-x-0 top-16 z-30 flex justify-center pointer-events-none">
           <div className="glass-card-sm animate-slide-down px-4 py-2 text-xs font-medium text-zinc-400">
             Master prerequisites first
           </div>
@@ -237,6 +249,7 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
       )}
 
       <ReactFlow
+        key={activeDomain ?? "default"}
         nodes={flowNodes}
         edges={flowEdges}
         nodeTypes={nodeTypes}

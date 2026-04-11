@@ -440,6 +440,26 @@ def get_all_nodes() -> list[dict[str, Any]]:
     return list(KNOWLEDGE_GRAPH.values())
 
 
+async def get_node_from_dynamic(session_id: str, node_id: str, db: Any) -> dict[str, Any] | None:
+    """Return a node from the most recent dynamic graph for the session, if present."""
+    doc = await db.dynamic_graphs.find_one({"session_id": session_id}, sort=[("generated_at", -1)])
+    if not doc:
+        return None
+
+    nodes = doc.get("nodes", {})
+    if isinstance(nodes, list):
+        nodes = {
+            node["id"]: node
+            for node in nodes
+            if isinstance(node, dict) and isinstance(node.get("id"), str)
+        }
+    if not isinstance(nodes, dict):
+        return None
+
+    node = nodes.get(node_id)
+    return node if isinstance(node, dict) else None
+
+
 def get_prereqs_met(node_id: str, mastered_nodes: list[str]) -> bool:
     """Return True when all prerequisites for node_id are contained in mastered_nodes."""
     node = get_node(node_id)

@@ -175,6 +175,7 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
               const radius = 16;
               const circumference = 2 * Math.PI * radius;
               const dashOffset = circumference - (Math.max(0, Math.min(100, retention)) / 100) * circumference;
+              const displayTitle = node.title.length > 14 ? `${node.title.slice(0, 14)}...` : node.title;
               const shortTitle = node.title.length > 14 ? `${node.title.slice(0, 14)}…` : node.title;
 
               return (
@@ -197,7 +198,7 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
                       style={{ filter: `drop-shadow(0 0 4px ${stroke}40)` }}
                     />
                   </svg>
-                  <p className="mt-2 text-[11px] font-medium text-zinc-300">{shortTitle}</p>
+                  <p className="mt-2 text-[11px] font-medium text-zinc-300">{displayTitle}</p>
                   <p className="text-[10px] tabular-nums text-zinc-600">{Math.round(retention)}%</p>
                 </div>
               );

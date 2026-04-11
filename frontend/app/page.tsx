@@ -1,11 +1,13 @@
 "use client";
 
 import { SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
-import { BookOpen, ChevronRight, LayoutDashboard, Network, ShieldCheck, Sparkles } from "lucide-react";
+import { BookOpen, Bot, ChevronRight, LayoutDashboard, Network, ShieldCheck, Sparkles } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
 import AriaChatOnboarding from "../components/AriaChatOnboarding";
+import Dashboard from "../components/Dashboard";
+import MentorChat from "../components/MentorChat";
 import GrillMe from "../components/GrillMe";
 import KnowledgeGraph from "../components/KnowledgeGraph";
 import MetacognitionPanel from "../components/MetacognitionPanel";
@@ -14,10 +16,10 @@ import { getNodeTitle } from "../lib/knowledge-graph";
 import { useLearnIQStore } from "../lib/store";
 import { useShallow } from "zustand/react/shallow";
 
-type ProtectedView = "graph" | "grill" | "summary";
+type ProtectedView = "graph" | "grill" | "summary" | "dashboard" | "mentor";
 
 function isProtectedView(view: string): view is ProtectedView {
-  return view === "graph" || view === "grill" || view === "summary";
+  return view === "graph" || view === "grill" || view === "summary" || view === "dashboard" || view === "mentor";
 }
 
 function FullScreenSpinner() {
@@ -97,22 +99,29 @@ function SignInHero() {
   );
 }
 
-/* ── Premium Navbar ── */
 function Navbar({
   domain,
   screen,
   isGrillActive,
   grillNodeTitle,
   calibrationScore,
-  onSummary,
+  onNav,
+  onToggleDomainMenu,
+  onDomainChange,
+  isDomainMenuOpen,
 }: {
   domain: string;
   screen: string;
   isGrillActive: boolean;
   grillNodeTitle: string | null;
   calibrationScore: number;
-  onSummary: () => void;
+  onNav: (sc: "dashboard" | "summary" | "mentor") => void;
+  onToggleDomainMenu: () => void;
+  onDomainChange: (domain: string) => void;
+  isDomainMenuOpen: boolean;
 }) {
+  const domains = ["Machine Learning", "Web Development", "DSA", "System Design", "Business"];
+
   return (
     <nav className="glass-navbar sticky top-0 z-50 flex h-14 items-center justify-between px-5">
       {/* Left — Logo + Breadcrumb */}
@@ -131,10 +140,31 @@ function Navbar({
 
         {/* Domain Badge */}
         {domain && (
-          <span className="flex items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.02] px-2.5 py-1 text-[11px] font-medium tracking-wide text-zinc-400">
-            <BookOpen className="h-3 w-3 text-violet-400" />
-            {domain}
-          </span>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={onToggleDomainMenu}
+              className="flex items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.02] px-2.5 py-1 text-[11px] font-medium tracking-wide text-zinc-400 hover:bg-white/[0.06] transition-colors"
+            >
+              <BookOpen className="h-3 w-3 text-violet-400" />
+              {domain}
+            </button>
+            {isDomainMenuOpen && (
+              <div className="absolute left-0 top-10 z-50 w-56 rounded-2xl border border-white/[0.08] bg-[#0b0b10]/95 p-2 shadow-2xl backdrop-blur-xl">
+                {domains.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => onDomainChange(item)}
+                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm text-zinc-300 transition-colors hover:bg-white/[0.06]"
+                  >
+                    <span>{item}</span>
+                    {item === domain && <span className="text-[10px] uppercase tracking-widest text-violet-400">Active</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
 
         {/* Breadcrumb */}
@@ -158,8 +188,16 @@ function Navbar({
           <span className="text-[11px] font-semibold tabular-nums text-zinc-300">{calibrationScore}%</span>
         </div>
 
-        <button type="button" onClick={onSummary} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs">
+        <button type="button" onClick={() => onNav("dashboard")} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs">
           <LayoutDashboard className="h-3 w-3" />
+          Dashboard
+        </button>
+        <button type="button" onClick={() => onNav("mentor")} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs">
+          <Bot className="h-3 w-3" />
+          Mentor
+        </button>
+        <button type="button" onClick={() => onNav("summary")} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs">
+          <ShieldCheck className="h-3 w-3" />
           Summary
         </button>
 
@@ -193,6 +231,7 @@ function HomePageContent() {
     misconceptionHistory,
     activeGrillNodeId,
     initSession,
+    loadGraph,
     submitDiagnostic,
     startGrill,
     isLoading,
@@ -210,12 +249,14 @@ function HomePageContent() {
       misconceptionHistory: state.misconceptionHistory,
       activeGrillNodeId: state.activeGrillNodeId,
       initSession: state.initSession,
+      loadGraph: state.loadGraph,
       submitDiagnostic: state.submitDiagnostic,
       startGrill: state.startGrill,
       isLoading: state.isLoading,
       loadUserState: state.loadUserState,
     })),
   );
+  const [isDomainMenuOpen, setIsDomainMenuOpen] = useState(false);
 
   const unresolvedNodeIds = useMemo(() => {
     const ids = misconceptionHistory
@@ -245,6 +286,12 @@ function HomePageContent() {
   }, [isSignedIn, sessionId, studentProfile, isLoading, loadUserState]);
 
   useEffect(() => {
+    if (isSignedIn && sessionId && screen === "onboarding") {
+      setScreen("dashboard");
+    }
+  }, [isSignedIn, sessionId, screen, setScreen]);
+
+  useEffect(() => {
     if (isSignedIn && !sessionId && screen === "onboarding") {
       /* nothing — user must complete onboarding */
     }
@@ -272,7 +319,7 @@ function HomePageContent() {
               deadline: profile.deadline,
               selfRatedLevel: profile.experience,
             });
-            setScreen("graph");
+            setScreen("dashboard");
           }}
         />
       </div>
@@ -290,7 +337,16 @@ function HomePageContent() {
         isGrillActive={!!activeGrillNodeId && screen === "grill"}
         grillNodeTitle={grillNodeTitle}
         calibrationScore={calibrationScore}
-        onSummary={() => setScreen("summary")}
+        onNav={(sc) => setScreen(sc as any)}
+        isDomainMenuOpen={isDomainMenuOpen}
+        onToggleDomainMenu={() => setIsDomainMenuOpen((value) => !value)}
+        onDomainChange={async (nextDomain) => {
+          setIsDomainMenuOpen(false);
+          if (nextDomain !== domain) {
+            await loadGraph(nextDomain);
+          }
+          setScreen("dashboard");
+        }}
       />
 
       <div className="relative flex flex-1 overflow-hidden">
@@ -328,6 +384,8 @@ function HomePageContent() {
         )}
 
         {screen === "summary" && <SummaryCard />}
+        {screen === "dashboard" && <Dashboard />}
+        {screen === "mentor" && <MentorChat />}
       </div>
     </div>
   );

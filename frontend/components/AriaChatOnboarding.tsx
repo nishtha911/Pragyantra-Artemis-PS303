@@ -21,15 +21,21 @@ interface Message {
 }
 
 const STEPS = [
-  { key: "goal", ariaText: "Hey! I'm Aria, your learning companion ✨\nWhat's your primary learning goal right now?" },
+  {
+    key: "goal",
+    ariaText: "Hey! I'm Aria, your learning companion.\nWhat's your primary learning goal right now?",
+  },
   { key: "domain", ariaText: "Love that ambition! What topic or domain are you diving into?" },
-  { key: "experience", ariaText: "Got it. How would you rate your current experience level?\nSlide to where you feel comfortable." },
+  {
+    key: "experience",
+    ariaText: "Got it. How would you rate your current experience level?\nSlide to where you feel comfortable.",
+  },
   { key: "style", ariaText: "Almost there! How do you prefer to learn best?" },
-  { key: "deadline", ariaText: "Last one — what's your target timeline to hit your goal?" },
+  { key: "deadline", ariaText: "Last one - what's your target timeline to hit your goal?" },
 ] as const;
 
 const GOALS = ["Master fundamentals", "Prepare for interview", "Build a project", "Explore curiosity"];
-const DOMAINS = ["Machine Learning", "Data Science", "Deep Learning", "NLP", "Computer Vision"];
+const DOMAINS = ["Machine Learning", "Web Development", "DSA", "System Design", "Business"];
 const STYLES = ["Visual diagrams", "Quick challenges", "Deep reading", "Hands-on"];
 const DEADLINES = ["1 week sprint", "1 month push", "3 month plan", "No rush"];
 
@@ -48,10 +54,11 @@ export default function AriaChatOnboarding({ onComplete }: AriaChatOnboardingPro
 
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Typewriter animation
   const fullAriaText = step < STEPS.length ? STEPS[step].ariaText : "";
+  const [isCompleting, setIsCompleting] = useState(false);
+
   useEffect(() => {
-    if (!fullAriaText) return;
+    if (!fullAriaText || isCompleting) return;
     setIsAriaTyping(true);
     setDisplayedAriaText("");
     let idx = 0;
@@ -66,7 +73,6 @@ export default function AriaChatOnboarding({ onComplete }: AriaChatOnboardingPro
     return () => clearInterval(timer);
   }, [fullAriaText]);
 
-  // Scroll to bottom on message changes
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages, displayedAriaText]);
@@ -80,19 +86,25 @@ export default function AriaChatOnboarding({ onComplete }: AriaChatOnboardingPro
     if (key === "deadline") next.deadline = value;
     setProfile(next);
 
-    // Push user message
     setMessages((prev) => [...prev, { role: "aria", text: fullAriaText }, { role: "user", text: value }]);
 
     if (step < STEPS.length - 1) {
       setStep(step + 1);
     } else {
-      // Final step
+      setIsCompleting(true);
+      setStep(step + 1); // Hide typing indicator
       setMessages((prev) => [
         ...prev,
-        { role: "aria", text: "Perfect. Building your personalized knowledge map..." },
+        { role: "aria", text: "Perfect. Building your personalized knowledge map. This may take a few seconds..." },
       ]);
-      setTimeout(() => onComplete(next), 1500);
+      setTimeout(() => onComplete(next), 500); // Trigger completion fast, backend will hold
     }
+  }
+
+  function goBack() {
+    if (step === 0 || isCompleting) return;
+    setStep(step - 1);
+    setMessages((prev) => prev.slice(0, -2));
   }
 
   function advanceExperience() {
@@ -104,7 +116,6 @@ export default function AriaChatOnboarding({ onComplete }: AriaChatOnboardingPro
     setStep(step + 1);
   }
 
-  // Chip Renderer
   const renderOptions = useMemo(() => {
     const key = STEPS[step]?.key;
     if (key === "goal") return GOALS;
@@ -115,34 +126,43 @@ export default function AriaChatOnboarding({ onComplete }: AriaChatOnboardingPro
   }, [step]);
 
   const selectedValue =
-    STEPS[step]?.key === "goal" ? profile.goal
-      : STEPS[step]?.key === "domain" ? profile.domain
-        : STEPS[step]?.key === "style" ? profile.style
-          : STEPS[step]?.key === "deadline" ? profile.deadline
+    STEPS[step]?.key === "goal"
+      ? profile.goal
+      : STEPS[step]?.key === "domain"
+        ? profile.domain
+        : STEPS[step]?.key === "style"
+          ? profile.style
+          : STEPS[step]?.key === "deadline"
+            ? profile.deadline
             : "";
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col" style={{ height: "calc(100vh - 4rem)" }}>
-      {/* Header */}
-      <div className="mb-6 text-center">
+      <div className="mb-6 relative text-center">
+        {step > 0 && !isCompleting && (
+          <button 
+            type="button" 
+            onClick={goBack} 
+            className="absolute left-0 top-0 bottom-0 my-auto flex h-8 items-center px-3 text-xs font-medium text-zinc-400 transition-colors hover:text-white"
+          >
+            ← Back
+          </button>
+        )}
         <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-violet-500/20 bg-violet-500/5 px-4 py-1.5 text-xs font-medium text-violet-300">
           <Sparkles className="h-3 w-3" />
-          Onboarding — Step {step + 1} of {STEPS.length}
+          Onboarding - Step {Math.min(step + 1, STEPS.length)} of {STEPS.length}
         </div>
 
-        {/* Progress bar */}
         <div className="mx-auto mt-3 h-0.5 max-w-xs overflow-hidden rounded-full bg-white/[0.06]">
           <div
             className="h-full rounded-full bg-gradient-to-r from-violet-500 to-indigo-500 transition-all duration-500 ease-out"
-            style={{ width: `${((step + 1) / STEPS.length) * 100}%` }}
+            style={{ width: `${Math.min(((step + 1) / STEPS.length) * 100, 100)}%` }}
           />
         </div>
       </div>
 
-      {/* Chat Area */}
       <div ref={scrollRef} className="glass-card flex-1 overflow-y-auto p-5" style={{ minHeight: 0 }}>
         <div className="space-y-4">
-          {/* Previous messages */}
           {messages.map((msg, i) => (
             <div
               key={i}
@@ -166,7 +186,6 @@ export default function AriaChatOnboarding({ onComplete }: AriaChatOnboardingPro
             </div>
           ))}
 
-          {/* Active Aria message (typing) */}
           {step < STEPS.length && (
             <div className="flex justify-start">
               <div className="flex max-w-[80%] items-start gap-3">
@@ -183,13 +202,12 @@ export default function AriaChatOnboarding({ onComplete }: AriaChatOnboardingPro
         </div>
       </div>
 
-      {/* Input Area */}
       <div className="mt-4 space-y-3 pb-2">
         {!isAriaTyping && step < STEPS.length && STEPS[step].key === "experience" && (
           <div className="glass-card-sm space-y-4 p-5 animate-fade-in">
             <div className="flex items-center justify-between text-xs text-zinc-500">
               <span>Beginner</span>
-              <span className="font-semibold text-violet-300 text-lg">{profile.experience}/5</span>
+              <span className="font-semibold text-lg text-violet-300">{profile.experience}/5</span>
               <span>Expert</span>
             </div>
             <input
@@ -207,22 +225,48 @@ export default function AriaChatOnboarding({ onComplete }: AriaChatOnboardingPro
         )}
 
         {!isAriaTyping && renderOptions && STEPS[step]?.key !== "experience" && (
-          <div className="flex flex-wrap justify-center gap-2 animate-fade-in">
-            {renderOptions.map((opt) => {
-              const isActive = selectedValue === opt;
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => advance(opt)}
-                  disabled={!!selectedValue && !isActive}
-                  className={`chip ${isActive ? "chip-active" : ""}`}
+          <div className="animate-fade-in space-y-4">
+            <div className="flex flex-wrap justify-center gap-2">
+              {renderOptions.map((opt) => {
+                const isActive = selectedValue === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => advance(opt)}
+                    disabled={!!selectedValue && !isActive}
+                    className={`chip ${isActive ? "chip-active" : ""}`}
+                  >
+                    {isActive && <Check className="h-3.5 w-3.5" />}
+                    {opt}
+                  </button>
+                );
+              })}
+            </div>
+            
+            {/* Free input for Custom Domain/Goal */}
+            {!selectedValue && (STEPS[step]?.key === "domain" || STEPS[step]?.key === "goal") && (
+              <div className="mx-auto max-w-md pt-2">
+                <form 
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const val = (e.currentTarget.elements.namedItem("customInput") as HTMLInputElement).value;
+                    if (val.trim()) advance(val.trim());
+                  }}
+                  className="relative flex items-center"
                 >
-                  {isActive && <Check className="h-3.5 w-3.5" />}
-                  {opt}
-                </button>
-              );
-            })}
+                  <input
+                    name="customInput"
+                    autoFocus
+                    placeholder={`Or type a specific ${STEPS[step].key}...`}
+                    className="input-premium w-full text-sm py-2 px-4 shadow-sm"
+                  />
+                  <button type="submit" className="absolute right-2 px-3 py-1 text-xs font-semibold text-violet-300 hover:text-white bg-white/5 rounded-md hover:bg-white/10 transition-colors">
+                    Send
+                  </button>
+                </form>
+              </div>
+            )}
           </div>
         )}
       </div>

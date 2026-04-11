@@ -107,6 +107,14 @@ class InitSessionRequest(LearnIQModel):
     profile: dict[str, Any]
 
 
+class GraphGenerateRequest(LearnIQModel):
+    """Dynamic graph generation payload."""
+
+    session_id: str
+    domain: str
+    profile: dict[str, Any]
+
+
 class APIResponse(LearnIQModel):
     """Standard API envelope for non-streaming responses."""
 
