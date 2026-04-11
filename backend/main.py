@@ -879,11 +879,14 @@ async def grill_start(request: GrillStartRequest) -> dict[str, Any]:
         sessions = get_collection("grill_sessions")
         custom_graph = await _get_user_graph(request.session_id)
         node = custom_graph.get(request.node_id, KNOWLEDGE_GRAPH.get(request.node_id, {}))
+        node_title = node.get("title") if isinstance(node, dict) else None
+        if not node_title:
+            node_title = request.node_id.replace("_", " ").title()
         now = _now_utc()
         doc = {
             "session_id": request.session_id,
             "node_id": request.node_id,
-            "node_title": node["title"],
+            "node_title": node_title,
             "started_at": now,
             "completed_at": None,
             "rounds": [],
@@ -901,7 +904,7 @@ async def grill_start(request: GrillStartRequest) -> dict[str, Any]:
                 "updated_at": now.isoformat(),
             },
         )
-        return ok_response({"grill_session_id": str(result.inserted_id), "node_title": node["title"]})
+        return ok_response({"grill_session_id": str(result.inserted_id), "node_title": node_title})
     except Exception as e:
         logger.error("Grill start failed: %s", e, exc_info=True)
         return err_response(str(e))

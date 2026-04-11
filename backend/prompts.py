@@ -92,11 +92,12 @@ Times must be realistic for the provided video duration.
 """
 
 TIMESTAMP_USER_TEMPLATE = """
+Target concept: {target_concept}
 Video title: {video_title}
 Video description: {video_description}
 Duration seconds: {duration_seconds}
 
-Estimate 3 useful learning timestamps for this video.
+Estimate 3 useful learning timestamps specifically for the target concept.
 """
 
 GRAPH_GENERATOR_SYSTEM_PROMPT = """

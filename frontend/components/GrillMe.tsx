@@ -66,6 +66,14 @@ function durationToSeconds(duration: string): number {
   return 0;
 }
 
+function timestampToSeconds(timestamp: string): number {
+  const parts = timestamp.split(":").map((p) => Number(p));
+  if (parts.some((p) => Number.isNaN(p))) return 0;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return 0;
+}
+
 function inferResourceTags(item: ResourceItem, topic: string, confidence: number, round: number): string[] {
   const tags: string[] = [];
   const title = item.title.toLowerCase();
@@ -179,7 +187,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
         }
       }
     },
-    [sessionId, nodeId, domain, node?.fallback, node?.description, node?.misconceptions],
+    [sessionId, nodeId, domain, node?.fallback, node?.misconceptions],
   );
 
   useEffect(() => {
@@ -260,7 +268,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
         user_answer: answerText,
         confidence,
         round_num: round,
-        previous_context: `Description: ${node?.description || ""}. Misconceptions: ${JSON.stringify(node?.misconceptions || [])}`,
+        previous_context: `Misconceptions: ${JSON.stringify(node?.misconceptions || [])}`,
       });
 
       const passed = resp.passed === true;
@@ -719,6 +727,28 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
                         </span>
                       ))}
                     </div>
+                    {item.timestamps && item.timestamps.length > 0 && (
+                      <div className="mt-3 space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Jump to topic</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {item.timestamps.slice(0, 3).map((stamp, idx) => {
+                            const sec = timestampToSeconds(stamp.time);
+                            const jumpUrl = `${item.url}&t=${sec}s`;
+                            return (
+                              <span
+                                key={`${item.url}-${stamp.time}-${idx}`}
+                                className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] text-cyan-200"
+                              >
+                                <a href={jumpUrl} target="_blank" rel="noreferrer" className="font-semibold hover:text-cyan-100">
+                                  {stamp.time}
+                                </a>
+                                <span className="text-cyan-300/80">{stamp.topic}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </a>
                 ))}
               </div>

@@ -91,6 +91,7 @@ async def estimate_timestamps_with_gpt(
     video_title: str,
     description: str,
     duration_seconds: int,
+    target_concept: str,
     openai_client: Any,
     prompt_template: str,
 ) -> list[dict[str, str]]:
@@ -110,6 +111,7 @@ async def estimate_timestamps_with_gpt(
     fallback = _fallback_timestamps(duration_seconds)
     try:
         prompt = prompt_template.format(
+            target_concept=target_concept,
             video_title=video_title,
             video_description=(description or "")[:2000],
             duration_seconds=max(0, duration_seconds),
@@ -272,12 +274,19 @@ async def fetch_youtube_resources(
                 duration_seconds = parse_iso_duration(str(content_details.get("duration", "")))
                 chapter_timestamps = parse_youtube_chapters(description)
                 if chapter_timestamps:
-                    timestamps = chapter_timestamps[:3]
+                    keywords = [k for k in re.split(r"[^a-z0-9]+", concept_title.lower()) if len(k) > 2]
+                    matched = []
+                    for chapter in chapter_timestamps:
+                        topic_text = str(chapter.get("topic", "")).lower()
+                        if any(key in topic_text for key in keywords):
+                            matched.append(chapter)
+                    timestamps = (matched[:3] if matched else chapter_timestamps[:3])
                 else:
                     timestamps = await estimate_timestamps_with_gpt(
                         video_title=title,
                         description=description,
                         duration_seconds=duration_seconds,
+                        target_concept=concept_title,
                         openai_client=openai_client,
                         prompt_template=timestamp_prompt_template,
                     )
