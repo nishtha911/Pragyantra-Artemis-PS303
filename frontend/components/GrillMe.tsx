@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, CheckCircle2, Flame, Mic, MicOff, Send, Volume2, X, Zap } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Flame, Mic, MicOff, Volume2, X, Zap } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -140,6 +140,9 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
   const [isLoadingResources, setIsLoadingResources] = useState<boolean>(false);
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState<boolean>(false);
+  const [sessionMode, setSessionMode] = useState<"text" | "voice">("text");
+  const [voiceError, setVoiceError] = useState<string>("");
+  const [latestTranscript, setLatestTranscript] = useState<string>("");
   const [autoSubmitTimer, setAutoSubmitTimer] = useState<number | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -197,6 +200,32 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
     return () => clearInterval(timer);
   }, [phase, questionText]);
 
+  // ── Speak current prompt in voice-only mode ──
+  useEffect(() => {
+    if (sessionMode !== "voice" || phase !== "question" || !questionText || !sessionId) return;
+    let revokedUrl: string | null = null;
+    const speakPrompt = async () => {
+      try {
+        const audioBlob = await speakText(questionText, sessionId);
+        const url = URL.createObjectURL(audioBlob);
+        revokedUrl = url;
+        const audio = new Audio(url);
+        setIsPlayingAudio(true);
+        audio.onended = () => {
+          setIsPlayingAudio(false);
+          URL.revokeObjectURL(url);
+        };
+        void audio.play();
+      } catch {
+        setIsPlayingAudio(false);
+      }
+    };
+    void speakPrompt();
+    return () => {
+      if (revokedUrl) URL.revokeObjectURL(revokedUrl);
+    };
+  }, [sessionMode, phase, questionText, sessionId]);
+
   // ── Guru feedback character stream ──
   useEffect(() => {
     if (!guruFeedback) return;
@@ -217,17 +246,18 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
   }
 
   // ── Submit answer ──
-  async function handleSubmit() {
-    if (!userAnswer.trim()) return;
+  async function handleSubmit(answerOverride?: string) {
+    const answerText = (answerOverride ?? userAnswer).trim();
+    if (!answerText) return;
     setPhase("evaluating");
-    setLastStudentAnswer(userAnswer);
+    setLastStudentAnswer(answerText);
 
     try {
       const resp = await submitGrillAnswer({
         session_id: sessionId!,
         node_id: nodeId,
         node_title: nodeTitle,
-        user_answer: userAnswer,
+        user_answer: answerText,
         confidence,
         round_num: round,
         previous_context: `Description: ${node?.description || ""}. Misconceptions: ${JSON.stringify(node?.misconceptions || [])}`,
@@ -264,7 +294,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
         if (resources.length === 0) {
           setIsLoadingResources(true);
           try {
-            const payload = await getResources(nodeId);
+            const payload = await getResources(nodeId, sessionId ?? undefined);
             setResources(payload.resources || []);
           } catch {
             setResources([]);
@@ -294,40 +324,82 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
 
   // ── Voice recording ──
   async function toggleRecording() {
+    setVoiceError("");
     if (isRecording) {
       mediaRecorderRef.current?.stop();
       setIsRecording(false);
       return;
     }
     try {
+      if (!window.isSecureContext && window.location.hostname !== "localhost") {
+        setVoiceError("Mic needs a secure context. Open the app on localhost (not LAN IP). ");
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setVoiceError("This browser does not support microphone capture.");
+        return;
+      }
+      if (typeof MediaRecorder === "undefined") {
+        setVoiceError("MediaRecorder is not available in this browser.");
+        return;
+      }
+
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      let recorder: MediaRecorder;
+      try {
+        const preferredMimeTypes = [
+          "audio/webm;codecs=opus",
+          "audio/webm",
+          "audio/ogg;codecs=opus",
+          "audio/mp4",
+        ];
+        const supported = preferredMimeTypes.find((mime) => MediaRecorder.isTypeSupported(mime));
+        recorder = supported ? new MediaRecorder(stream, { mimeType: supported }) : new MediaRecorder(stream);
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
       audioChunksRef.current = [];
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) audioChunksRef.current.push(e.data);
       };
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        if (blob.size === 0) {
+          setVoiceError("Recorded audio was empty. Please speak louder and try again.");
+          return;
+        }
         try {
           const formData = new FormData();
-          formData.append("audio", blob);
+          formData.append("audio", blob, "voice-answer.webm");
           const { transcript } = await transcribeVoice(formData);
-          setUserAnswer(transcript);
+          const cleaned = (transcript || "").trim();
+          if (!cleaned) {
+            setVoiceError("Could not transcribe clearly. Please try again.");
+            return;
+          }
+          setLatestTranscript(cleaned);
+          setUserAnswer(cleaned);
           // Auto-submit
           const timer = window.setTimeout(() => {
-            void handleSubmit();
+            void handleSubmit(cleaned);
           }, 1500);
           setAutoSubmitTimer(timer);
-        } catch {
-          /* */
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Voice capture failed.";
+          setVoiceError(message || "Voice capture failed.");
         }
       };
       recorder.start();
       mediaRecorderRef.current = recorder;
       setIsRecording(true);
-    } catch {
-      /* mic not available */
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Microphone permission blocked.";
+      if (message.toLowerCase().includes("denied") || message.toLowerCase().includes("notallowed")) {
+        setVoiceError("Microphone permission blocked. Allow mic access in browser settings.");
+      } else {
+        setVoiceError(message);
+      }
     }
   }
 
@@ -366,6 +438,26 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
           </div>
         </div>
         <div className="flex items-center gap-3">
+          <div className="hidden items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.02] p-1 sm:flex">
+            <button
+              type="button"
+              onClick={() => setSessionMode("text")}
+              className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                sessionMode === "text" ? "bg-violet-500/20 text-violet-200" : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              Text Q&A
+            </button>
+            <button
+              type="button"
+              onClick={() => setSessionMode("voice")}
+              className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                sessionMode === "voice" ? "bg-violet-500/20 text-violet-200" : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              Voice Q&A
+            </button>
+          </div>
           {/* Streak */}
           <div className="flex items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.02] px-3 py-1">
             <Flame className="h-3.5 w-3.5 text-amber-400" />
@@ -420,59 +512,80 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
               <div className="glass-card p-6">
                 <div className="mb-3 flex items-center gap-2">
                   <Zap className="h-4 w-4 text-violet-400" />
-                  <span className="text-xs font-semibold uppercase tracking-wider text-violet-400">Question</span>
+                  <span className="text-xs font-semibold uppercase tracking-wider text-violet-400">
+                    {sessionMode === "voice" ? "Voice Prompt" : "Question"}
+                  </span>
                 </div>
-                <p className="text-base leading-relaxed text-zinc-200">
-                  {phase === "question" ? displayedQuestion : questionText}
-                  {phase === "question" && <span className="ml-0.5 inline-block h-5 w-0.5 bg-violet-400 animate-blink" />}
-                </p>
+                {sessionMode === "voice" ? (
+                  <p className="text-sm leading-relaxed text-zinc-300">
+                    Agent is asking a spoken question. Listen and answer with voice.
+                  </p>
+                ) : (
+                  <p className="text-base leading-relaxed text-zinc-200">
+                    {phase === "question" ? displayedQuestion : questionText}
+                    {phase === "question" && <span className="ml-0.5 inline-block h-5 w-0.5 bg-violet-400 animate-blink" />}
+                  </p>
+                )}
               </div>
 
               {/* Answer area */}
               {(phase === "answering" || phase === "evaluating") && (
                 <div className="animate-fade-in-up space-y-3">
-                  <div className="relative">
-                    <textarea
-                      ref={textareaRef}
-                      value={userAnswer}
-                      onChange={(e) => setUserAnswer(e.target.value)}
-                      placeholder="Type your answer..."
-                      disabled={phase === "evaluating"}
-                      rows={3}
-                      className="input-premium w-full resize-none pr-24"
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          void handleSubmit();
-                        }
-                      }}
-                    />
-                    <div className="absolute bottom-2.5 right-2.5 flex gap-1.5">
+                  {sessionMode === "voice" ? (
+                    <div className="flex flex-col items-center gap-3">
                       <button
                         type="button"
                         onClick={toggleRecording}
-                        className={`flex h-8 w-8 items-center justify-center rounded-lg transition-all ${
+                        disabled={phase === "evaluating"}
+                        className={`flex h-20 w-20 items-center justify-center rounded-full border transition-all ${
                           isRecording
-                            ? "bg-rose-500/20 text-rose-400 animate-pulse-glow"
-                            : "bg-white/[0.04] text-zinc-500 hover:bg-white/[0.08] hover:text-zinc-300"
+                            ? "border-rose-400 bg-rose-500/20 text-rose-300 animate-pulse-glow"
+                            : "border-violet-500/40 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20"
                         }`}
                       >
-                        {isRecording ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                        {isRecording ? <MicOff className="h-8 w-8" /> : <Mic className="h-8 w-8" />}
                       </button>
+                      <p className="text-xs text-zinc-400">
+                        {isRecording ? "Listening... tap again to stop" : "Tap mic and speak your answer"}
+                      </p>
+                      {latestTranscript && (
+                        <p className="max-w-md text-center text-xs text-zinc-500">Heard: {latestTranscript}</p>
+                      )}
+                      {voiceError && (
+                        <p className="max-w-md text-center text-xs text-rose-400">{voiceError}</p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="relative">
+                      <textarea
+                        ref={textareaRef}
+                        value={userAnswer}
+                        onChange={(e) => setUserAnswer(e.target.value)}
+                        placeholder="Type your answer..."
+                        disabled={phase === "evaluating"}
+                        rows={3}
+                        className="input-premium w-full resize-none pr-14"
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            void handleSubmit();
+                          }
+                        }}
+                      />
                       <button
                         type="button"
                         onClick={() => void handleSubmit()}
                         disabled={!userAnswer.trim() || phase === "evaluating"}
-                        className="btn-primary flex h-8 w-8 items-center justify-center !rounded-lg !p-0"
+                        className="btn-primary absolute bottom-2.5 right-2.5 px-3 py-1 text-xs"
                       >
-                        <Send className="h-3.5 w-3.5" />
+                        Submit
                       </button>
                     </div>
-                  </div>
+                  )}
                   {phase === "evaluating" && (
                     <div className="flex items-center justify-center gap-2 text-sm text-zinc-500">
                       <div className="h-4 w-4 animate-spin-slow rounded-full border-2 border-violet-500/30 border-t-violet-500" />
-                      Evaluating...
+                      Evaluating your answer...
                     </div>
                   )}
                 </div>
@@ -518,20 +631,26 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
                 {isCorrect ? "Excellent!" : "Not quite right"}
               </h3>
 
-              {/* Guru Feedback */}
-              {displayedFeedback && (
+              {sessionMode === "voice" ? (
                 <div className="glass-card mx-auto max-w-md p-5 text-left">
                   <div className="mb-2 flex items-center gap-2">
                     <Volume2 className="h-3.5 w-3.5 text-violet-400" />
-                    <span className="text-xs font-semibold text-violet-400">Guru Feedback</span>
+                    <span className="text-xs font-semibold text-violet-400">Voice Mentor</span>
                   </div>
                   <p className="text-sm leading-relaxed text-zinc-300">
-                    {displayedFeedback}
-                    {displayedFeedback.length < (guruFeedback?.length ?? 0) && (
-                      <span className="ml-0.5 inline-block h-4 w-0.5 bg-violet-400 animate-blink" />
-                    )}
+                    Mentor feedback is delivered by voice. Continue speaking to proceed.
                   </p>
                 </div>
+              ) : (
+                displayedFeedback && (
+                  <div className="glass-card mx-auto max-w-md p-5 text-left">
+                    <div className="mb-2 flex items-center gap-2">
+                      <Volume2 className="h-3.5 w-3.5 text-violet-400" />
+                      <span className="text-xs font-semibold text-violet-400">Guru Feedback</span>
+                    </div>
+                    <p className="text-sm leading-relaxed text-zinc-300">{displayedFeedback}</p>
+                  </div>
+                )
               )}
 
               {/* Actions */}

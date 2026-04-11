@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -146,7 +147,13 @@ except ModuleNotFoundError:
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
-client = AsyncOpenAI(base_url="https://api.groq.com/openai/v1")
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.groq.com/openai/v1").strip()
+STT_MODEL = os.getenv(
+    "OPENAI_STT_MODEL",
+    "whisper-large-v3-turbo" if "groq" in OPENAI_BASE_URL.lower() else "whisper-1",
+).strip()
+
+client = AsyncOpenAI(base_url=OPENAI_BASE_URL)
 
 
 def _is_non_answer_reply(text: str) -> bool:
@@ -1153,7 +1160,7 @@ async def grill_complete(request: GrillCompleteRequest) -> dict[str, Any]:
 
 @app.post("/api/grill/voice", response_model=APIResponse)
 async def grill_voice(audio: UploadFile = File(...)) -> dict[str, Any]:
-    """Transcribe recorded audio using Whisper."""
+    """Transcribe recorded audio using provider-compatible STT model."""
     try:
         blob = await audio.read()
         if not blob:
@@ -1161,9 +1168,12 @@ async def grill_voice(audio: UploadFile = File(...)) -> dict[str, Any]:
 
         file_tuple = (audio.filename or "recording.webm", blob, audio.content_type or "audio/webm")
         try:
-            result = await asyncio.wait_for(client.audio.transcriptions.create(model="whisper-1", file=file_tuple), timeout=15.0)
+            result = await asyncio.wait_for(
+                client.audio.transcriptions.create(model=STT_MODEL, file=file_tuple),
+                timeout=15.0,
+            )
         except Exception as e:
-            logger.error("Whisper transcription failed: %s", e, exc_info=True)
+            logger.error("STT transcription failed for model %s: %s", STT_MODEL, e, exc_info=True)
             return err_response("Could not transcribe audio. Please type your answer instead.")
 
         transcript = getattr(result, "text", "")
@@ -1317,10 +1327,27 @@ async def explain_resolve(request: ExplainResolveRequest) -> dict[str, Any]:
 
 
 @app.get("/api/resources/{node_id}", response_model=APIResponse)
-async def resources(node_id: str) -> dict[str, Any]:
+async def resources(node_id: str, session_id: str | None = None) -> dict[str, Any]:
     """Fetch or return cached YouTube resources for a knowledge node."""
     try:
-        node = get_node(node_id)
+        node: dict[str, Any] | None = None
+        if session_id:
+            user_graph = await _get_user_graph(session_id)
+            node = user_graph.get(node_id)
+
+        if node is None:
+            try:
+                node = get_node(node_id)
+            except KeyError:
+                node = None
+
+        if node is None:
+            fallback_title = node_id.replace("_", " ").replace("-", " ").strip().title()
+            node = {
+                "id": node_id,
+                "title": fallback_title or "Learning Topic",
+            }
+
         cache_collection = get_collection("youtube_cache")
         now = _now_utc()
         cached = await cache_collection.find_one({"node_id": node_id, "expires_at": {"$gt": now}})
