@@ -211,6 +211,7 @@ body {
   .btn-ghost {
     background: transparent;
     color: var(--secondary);
+    color: #ffffff !important;
     border: 1px solid var(--glass-border);
     border-radius: var(--radius-md);
     font-weight: 500;
