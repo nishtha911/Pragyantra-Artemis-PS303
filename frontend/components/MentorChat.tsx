@@ -18,6 +18,26 @@ interface UploadedFile {
   filename: string;
 }
 
+function isNonAnswerContent(text: string): boolean {
+  const lower = text.toLowerCase();
+  const markers = [
+    "cannot answer",
+    "can't answer",
+    "do not contain information",
+    "based on the provided documents",
+    "insufficient information",
+  ];
+  return markers.some((marker) => lower.includes(marker));
+}
+
+function toSourceLabels(documents: any[] | undefined): string[] {
+  if (!Array.isArray(documents)) return [];
+  const labels = documents
+    .map((d) => d?.file?.name || d?.meta?.file_name || d?.name)
+    .filter((name): name is string => typeof name === "string" && name.trim().length > 0);
+  return [...new Set(labels)].slice(0, 4);
+}
+
 export default function MentorChat() {
   const sessionId = useLearnIQStore((state) => state.sessionId);
   const [messages, setMessages] = useState<Message[]>([
@@ -48,12 +68,14 @@ export default function MentorChat() {
 
     try {
       const resp = await mentorQuery(sessionId ?? "", userMsg.content);
+      const answer = resp.answer || "I received your query but the response was empty.";
+      const showSources = !isNonAnswerContent(answer);
       
       const aiMsg: Message = {
         id: (Date.now() + 1).toString(),
         role: "assistant",
-        content: resp.answer || "I received your query but the response was empty.",
-        sources: resp.documents?.map((d: any) => d.content?.substring(0, 50) + "...") || []
+        content: answer,
+        sources: showSources ? toSourceLabels(resp.documents as any[]) : []
       };
       
       setMessages(prev => [...prev, aiMsg]);

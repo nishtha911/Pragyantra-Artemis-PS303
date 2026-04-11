@@ -6,9 +6,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   completeGrillSession,
   getQuestion,
+  getResources,
   speakText,
   startGrillSession,
   submitGrillAnswer,
+  type ResourceItem,
   transcribeVoice,
 } from "../lib/api";
 import MisconceptionBanner from "./MisconceptionBanner";
@@ -85,6 +87,8 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
   const [showConfetti, setShowConfetti] = useState<boolean>(false);
   const [showMisconceptionBanner, setShowMisconceptionBanner] = useState<boolean>(false);
   const [lastStudentAnswer, setLastStudentAnswer] = useState<string>("");
+  const [resources, setResources] = useState<ResourceItem[]>([]);
+  const [isLoadingResources, setIsLoadingResources] = useState<boolean>(false);
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState<boolean>(false);
   const [autoSubmitTimer, setAutoSubmitTimer] = useState<number | null>(null);
@@ -106,6 +110,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
       setGuruFeedback("");
       setDisplayedFeedback("");
       setIsCorrect(null);
+      setResources([]);
       setShowMisconceptionBanner(false);
       try {
         const resp = await getQuestion({ session_id: sessionId!, node_id: nodeId, bloom_level: 1, student_interest: domain });
@@ -207,6 +212,17 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
         }, 2500);
       } else {
         setStreak(0);
+        if (resources.length === 0) {
+          setIsLoadingResources(true);
+          try {
+            const payload = await getResources(nodeId);
+            setResources(payload.resources || []);
+          } catch {
+            setResources([]);
+          } finally {
+            setIsLoadingResources(false);
+          }
+        }
         try {
           const audioBlob = await speakText(resp.guru_reply || "Let's review this.", sessionId!);
           const url = URL.createObjectURL(audioBlob);
@@ -501,6 +517,36 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
             onClose();
           }}
         />
+      )}
+
+      {phase === "result" && isCorrect === false && !showMisconceptionBanner && (
+        <div className="absolute bottom-4 left-1/2 z-40 w-full max-w-3xl -translate-x-1/2 px-4">
+          <div className="glass-card p-4">
+            <div className="mb-2 text-sm font-semibold text-zinc-200">Recommended Resources</div>
+            {isLoadingResources && (
+              <div className="text-xs text-zinc-400">Fetching curated videos...</div>
+            )}
+            {!isLoadingResources && resources.length === 0 && (
+              <div className="text-xs text-zinc-500">No resources found right now. Try next round.</div>
+            )}
+            {!isLoadingResources && resources.length > 0 && (
+              <div className="grid gap-2 md:grid-cols-2">
+                {resources.slice(0, 2).map((item) => (
+                  <a
+                    key={item.url}
+                    href={item.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3 text-left transition-colors hover:border-violet-500/40 hover:bg-violet-500/5"
+                  >
+                    <div className="mb-1 text-sm font-medium text-zinc-200 line-clamp-2">{item.title}</div>
+                    <div className="text-[11px] text-zinc-500">{item.channel} • {item.duration_str}</div>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

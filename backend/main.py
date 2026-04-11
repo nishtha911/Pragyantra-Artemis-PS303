@@ -149,6 +149,51 @@ logging.basicConfig(level=logging.INFO)
 client = AsyncOpenAI(base_url="https://api.groq.com/openai/v1")
 
 
+def _is_non_answer_reply(text: str) -> bool:
+    """Detect common RAG non-answer phrases from document-grounded prompts."""
+    lower = text.lower().strip()
+    if not lower:
+        return True
+    markers = [
+        "cannot answer",
+        "can't answer",
+        "could not answer",
+        "do not contain information",
+        "don't contain information",
+        "based on the provided documents",
+        "based on the documents",
+        "insufficient information",
+        "not enough information",
+    ]
+    return any(marker in lower for marker in markers)
+
+
+async def _mentor_general_fallback(question: str, domain: str | None = None) -> str:
+    """Provide a normal conversational answer when RAG has no relevant context."""
+    system_prompt = (
+        "You are LearnIQ Mentor. Give clear, concise, beginner-friendly explanations. "
+        "If the question is a greeting, respond naturally and offer help. "
+        "If it is technical, provide a practical answer with short steps."
+    )
+    user_prompt = (
+        f"Student domain: {domain or 'Unknown'}\n"
+        f"Question: {question}\n\n"
+        "Respond as a normal mentor (not limited to uploaded docs for this message)."
+    )
+    completion = await asyncio.wait_for(
+        client.chat.completions.create(
+            model="openai/gpt-oss-120b",
+            temperature=0.3,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        ),
+        timeout=8.0,
+    )
+    return (completion.choices[0].message.content or "").strip()
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
     """Connect all databases on startup and close them on shutdown."""
@@ -1327,6 +1372,7 @@ async def mentor(request: MentorRequest) -> dict[str, Any]:
             return err_response("Mentor is not configured. Set Haystack environment variables first.")
 
         history: list[dict[str, Any]] = []
+        user_doc = None
         if request.session_id:
             user_doc = await get_collection("users").find_one({"session_id": request.session_id})
             if user_doc:
@@ -1339,7 +1385,30 @@ async def mentor(request: MentorRequest) -> dict[str, Any]:
 
         result = await haystack_client.chat(request.question, history=history)
         if isinstance(result, dict) and result.get("error"):
+            domain = None
+            if isinstance(user_doc, dict):
+                domain = user_doc.get("profile", {}).get("domain")
+            try:
+                fallback = await _mentor_general_fallback(request.question, domain)
+                if fallback:
+                    return ok_response({"answer": fallback, "documents": []})
+            except Exception as fallback_error:
+                logger.warning("Mentor fallback failed after Haystack error: %s", fallback_error)
             return err_response(str(result["error"]))
+
+        if isinstance(result, dict):
+            answer = str(result.get("answer") or "").strip()
+            if _is_non_answer_reply(answer):
+                domain = None
+                if isinstance(user_doc, dict):
+                    domain = user_doc.get("profile", {}).get("domain")
+                try:
+                    fallback = await _mentor_general_fallback(request.question, domain)
+                    if fallback:
+                        return ok_response({"answer": fallback, "documents": []})
+                except Exception as fallback_error:
+                    logger.warning("Mentor fallback failed: %s", fallback_error)
+
         return ok_response(result)
     except Exception as e:
         logger.error("Mentor route failed: %s", e, exc_info=True)

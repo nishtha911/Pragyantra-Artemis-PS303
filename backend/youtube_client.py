@@ -115,8 +115,8 @@ async def estimate_timestamps_with_gpt(
             duration_seconds=max(0, duration_seconds),
         )
 
-        async with asyncio.timeout(6.0):
-            completion = await openai_client.chat.completions.create(
+        completion = await asyncio.wait_for(
+            openai_client.chat.completions.create(
                 model="gpt-4o",
                 temperature=0.2,
                 messages=[
@@ -129,7 +129,9 @@ async def estimate_timestamps_with_gpt(
                     },
                     {"role": "user", "content": prompt},
                 ],
-            )
+            ),
+            timeout=6.0,
+        )
 
         content = completion.choices[0].message.content if completion.choices else None
         if not content:
@@ -193,8 +195,8 @@ async def fetch_youtube_resources(
 
     try:
         async with httpx.AsyncClient(timeout=12.0) as http:
-            async with asyncio.timeout(10.0):
-                search_resp = await http.get(
+            search_resp = await asyncio.wait_for(
+                http.get(
                     search_url,
                     params={
                         "part": "snippet",
@@ -203,7 +205,9 @@ async def fetch_youtube_resources(
                         "maxResults": 3,
                         "key": api_key,
                     },
-                )
+                ),
+                timeout=10.0,
+            )
             if search_resp.status_code != 200:
                 logger.warning("YouTube search failed (%s): %s", search_resp.status_code, search_resp.text)
                 return []
@@ -224,15 +228,17 @@ async def fetch_youtube_resources(
             if not video_ids:
                 return []
 
-            async with asyncio.timeout(10.0):
-                details_resp = await http.get(
+            details_resp = await asyncio.wait_for(
+                http.get(
                     details_url,
                     params={
                         "part": "snippet,contentDetails",
                         "id": ",".join(video_ids),
                         "key": api_key,
                     },
-                )
+                ),
+                timeout=10.0,
+            )
             if details_resp.status_code != 200:
                 logger.warning("YouTube details failed (%s): %s", details_resp.status_code, details_resp.text)
                 return []

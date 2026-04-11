@@ -56,11 +56,20 @@ class HaystackClient:
             return {"error": "File too large 200MB", "retryable": False, "status_code": 413}
         if status_code == 429:
             return {"error": "Rate limit exceeded", "retryable": True, "status_code": 429}
-        if status_code in {401, 403}:
+        if status_code == 401:
             return {
                 "error": "Haystack auth failed. Check HAYSTACK_API_KEY permissions.",
                 "retryable": False,
-                "status_code": status_code,
+                "status_code": 401,
+            }
+        if status_code == 403:
+            return {
+                "error": (
+                    "Haystack upload forbidden. Your API key likely has read-only access. "
+                    "Create/use a key with file write permissions for this workspace."
+                ),
+                "retryable": False,
+                "status_code": 403,
             }
         if status_code == 404:
             return {
@@ -304,11 +313,47 @@ class HaystackClient:
                                 answer = content
                                 break
 
+                # Haystack Cloud chat commonly returns text in results[].answers[].answer.
+                if not answer and isinstance(raw.get("results"), list) and raw["results"]:
+                    first_result = raw["results"][0]
+                    if isinstance(first_result, dict):
+                        answers = first_result.get("answers")
+                        if isinstance(answers, list) and answers:
+                            first_answer = answers[0]
+                            if isinstance(first_answer, dict):
+                                maybe_answer = first_answer.get("answer")
+                                if isinstance(maybe_answer, str):
+                                    answer = maybe_answer
+
+                        if not documents:
+                            result_docs = first_result.get("documents")
+                            if isinstance(result_docs, list):
+                                documents = result_docs
+
                 for key in ("documents", "docs", "retrieved_documents", "sources"):
                     val = raw.get(key)
                     if isinstance(val, list):
                         documents = val
                         break
+
+                # Additional fallback for some pipeline responses.
+                if not answer and isinstance(raw.get("extra_outputs"), dict):
+                    extra = raw["extra_outputs"]
+                    msgs = extra.get("messages") if isinstance(extra, dict) else None
+                    if isinstance(msgs, list):
+                        for msg in reversed(msgs):
+                            if not isinstance(msg, dict):
+                                continue
+                            if msg.get("_role") != "assistant":
+                                continue
+                            content_items = msg.get("_content")
+                            if isinstance(content_items, list) and content_items:
+                                first_item = content_items[0]
+                                if isinstance(first_item, dict):
+                                    text = first_item.get("text")
+                                    if isinstance(text, str) and text.strip():
+                                        answer = text.strip()
+                                        break
 
             return {"answer": answer, "documents": documents}
         except Exception as e:
