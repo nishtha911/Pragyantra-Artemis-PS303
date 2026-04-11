@@ -1,7 +1,7 @@
-# LearnIQ Project Memory
+# Arivon Project Memory
 
 ## Project Name
-LearnIQ
+Arivon
 
 ## One-Line Description
 Production-grade AI adaptive learning platform that models student metacognition using confidence-before-answer scoring, mastery states, and calibration analytics.
