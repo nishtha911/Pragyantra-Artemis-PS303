@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import logging
 import os
+import re
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -22,6 +24,7 @@ from fastapi import FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from openai import AsyncOpenAI
+from pypdf import PdfReader
 
 try:
     from backend.adaptive_logic import (
@@ -81,6 +84,8 @@ try:
         TIMESTAMP_USER_TEMPLATE,
         GRAPH_GENERATOR_SYSTEM_PROMPT,
         GRAPH_GENERATOR_USER_TEMPLATE,
+        RESOURCE_GRAPH_GENERATOR_SYSTEM_PROMPT,
+        RESOURCE_GRAPH_GENERATOR_USER_TEMPLATE,
     )
     from backend.youtube_client import fetch_youtube_resources
 except ModuleNotFoundError:
@@ -141,6 +146,8 @@ except ModuleNotFoundError:
         TIMESTAMP_USER_TEMPLATE,
         GRAPH_GENERATOR_SYSTEM_PROMPT,
         GRAPH_GENERATOR_USER_TEMPLATE,
+        RESOURCE_GRAPH_GENERATOR_SYSTEM_PROMPT,
+        RESOURCE_GRAPH_GENERATOR_USER_TEMPLATE,
     )
     from youtube_client import fetch_youtube_resources
 
@@ -295,6 +302,9 @@ def _normalize_profile(profile: dict[str, Any]) -> dict[str, Any]:
         self_rated_level = 1
     self_rated_level = max(1, min(5, self_rated_level))
 
+    resource_context_id_raw = profile.get("resource_context_id", profile.get("resourceContextId"))
+    resource_context_id = str(resource_context_id_raw).strip() if resource_context_id_raw is not None else ""
+
     return {
         "domain": str(profile.get("domain", "")).strip(),
         "goal": str(profile.get("goal", "")).strip(),
@@ -302,14 +312,72 @@ def _normalize_profile(profile: dict[str, Any]) -> dict[str, Any]:
         "interest": str(profile.get("interest", "")).strip(),
         "deadline": str(profile.get("deadline", "")).strip(),
         "self_rated_level": self_rated_level,
+        "resource_context_id": resource_context_id,
     }
 
 
-def _question_fallback(node: dict[str, Any]) -> dict[str, Any]:
+def _trim_resource_text(text: str, max_chars: int = 16000) -> str:
+    """Trim extracted resource text to a safe prompt size while preserving leading context."""
+    compact = "\n".join(line.strip() for line in text.splitlines() if line.strip())
+    return compact[:max_chars]
+
+
+def _extract_resource_text(filename: str, content: bytes) -> str:
+    """Extract plain text from supported user-uploaded learning resource files."""
+    lower = filename.lower()
+    if lower.endswith(".pdf"):
+        reader = PdfReader(io.BytesIO(content))
+        text_parts = [page.extract_text() or "" for page in reader.pages]
+        return "\n".join(text_parts)
+
+    if lower.endswith((".txt", ".md", ".csv")):
+        return content.decode("utf-8", errors="ignore")
+
+    raise ValueError("Unsupported file type. Upload PDF, TXT, MD, or CSV.")
+
+
+async def _try_index_resource_for_mentor(filename: str, content: bytes) -> dict[str, Any]:
+    """Index uploaded resource into mentor RAG when possible."""
+    if not haystack_client.configured:
+        return {"filename": filename, "status": "skipped", "error": "Mentor not configured"}
+
+    if not filename.lower().endswith(".pdf"):
+        return {"filename": filename, "status": "skipped", "error": "Only PDF is indexed for mentor"}
+
+    result = await haystack_client.index_pdf(content, filename)
+    status = str(result.get("status", "error"))
+    if result.get("error"):
+        return {"filename": filename, "status": "error", "error": str(result["error"])}
+    return {"filename": filename, "status": status}
+
+
+async def _get_resource_context_text(resource_context_id: str) -> str:
+    """Resolve stored resource context text by id."""
+    contexts = get_collection("resource_contexts")
+    doc = await contexts.find_one({"resource_context_id": resource_context_id})
+    if not doc:
+        return ""
+    raw = doc.get("resource_text")
+    return str(raw).strip() if isinstance(raw, str) else ""
+
+
+def _question_fallback(node: dict[str, Any], question_type: str = "mcq") -> dict[str, Any]:
     """Create a normalized fallback question payload from node metadata."""
     fallback = node["fallback"]
     bloom_level = int(node["bloom_level"])
+    if question_type == "short_answer":
+        return {
+            "question_type": "short_answer",
+            "question": f"In 2-3 sentences, explain: {fallback['question']}",
+            "options": [],
+            "correct": fallback["answer"],
+            "answer": fallback["answer"],
+            "bloom_level": bloom_level,
+            "bloom_label": BLOOM_LABELS.get(bloom_level, "Remember"),
+            "explanation": fallback["explanation"],
+        }
     return {
+        "question_type": "mcq",
         "question": fallback["question"],
         "options": fallback["options"],
         "correct": fallback["answer"],
@@ -341,6 +409,37 @@ def _parse_guru_output(raw_text: str) -> tuple[str, str]:
         return (reply, token)
 
     return (raw_text.strip(), "RETRY")
+
+
+def _normalize_answer_text(value: str) -> str:
+    """Normalize answer text for robust equality checks."""
+    lowered = value.strip().lower()
+    lowered = re.sub(r"^[a-d]\s*[\).:\-]\s*", "", lowered)
+    lowered = re.sub(r"[^a-z0-9\s]", "", lowered)
+    lowered = re.sub(r"\s+", " ", lowered)
+    return lowered.strip()
+
+
+def _is_mcq_answer_correct(user_answer: str, correct_answer: str, options: list[str] | None = None) -> bool:
+    """Return True when user answer matches known MCQ correct answer (including letter choices)."""
+    if not user_answer or not correct_answer:
+        return False
+
+    normalized_user = _normalize_answer_text(user_answer)
+    normalized_correct = _normalize_answer_text(correct_answer)
+    if normalized_user and normalized_user == normalized_correct:
+        return True
+
+    if options:
+        cleaned_options = [opt for opt in options if isinstance(opt, str) and opt.strip()]
+        normalized_options = [_normalize_answer_text(opt) for opt in cleaned_options]
+        if normalized_correct in normalized_options:
+            correct_index = normalized_options.index(normalized_correct)
+            option_letter = chr(ord("a") + correct_index)
+            if normalized_user in {option_letter, f"option {option_letter}"}:
+                return True
+
+    return False
 
 
 
@@ -450,6 +549,7 @@ def _build_local_domain_graph(domain: str, goal: str) -> dict[str, dict[str, Any
                     "micro_lesson": f"Focus on the purpose of {title.lower()} before memorizing examples.",
                 }
             ],
+            "source_evidence": [],
         }
     return graph or KNOWLEDGE_GRAPH
 
@@ -472,6 +572,33 @@ async def _generate_dynamic_graph(domain: str, goal: str) -> dict[str, Any]:
         return KNOWLEDGE_GRAPH
 
 
+async def _generate_resource_graph(domain: str, goal: str, resource_text: str) -> dict[str, Any]:
+    """Generate a custom graph constrained to user-provided study material."""
+    trimmed = _trim_resource_text(resource_text)
+    if not trimmed:
+        return await _generate_dynamic_graph(domain, goal)
+
+    prompt = RESOURCE_GRAPH_GENERATOR_USER_TEMPLATE.format(
+        domain=domain,
+        goal=goal,
+        resource_text=trimmed,
+    )
+    try:
+        completion = await client.chat.completions.create(
+            model="openai/gpt-oss-120b",
+            temperature=0.25,
+            messages=[
+                {"role": "system", "content": RESOURCE_GRAPH_GENERATOR_SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+        )
+        raw = completion.choices[0].message.content
+        return _safe_json_loads(raw or "")
+    except Exception as e:
+        logger.error("Resource-grounded graph generation failed: %s", e)
+        return await _generate_dynamic_graph(domain, goal)
+
+
 def _normalize_graph_payload(payload: Any) -> dict[str, dict[str, Any]]:
     """Normalize LLM output into a node-id keyed graph dictionary."""
     if isinstance(payload, list):
@@ -490,6 +617,14 @@ def _normalize_graph_payload(payload: Any) -> dict[str, dict[str, Any]]:
         if not isinstance(node_id, str) or not node_id.strip():
             node_id = f"dynamic_{index}"
 
+        raw_evidence = node.get("source_evidence", node.get("sourceEvidence", []))
+        if isinstance(raw_evidence, str):
+            source_evidence = [raw_evidence.strip()] if raw_evidence.strip() else []
+        elif isinstance(raw_evidence, list):
+            source_evidence = [str(item).strip() for item in raw_evidence if str(item).strip()]
+        else:
+            source_evidence = []
+
         normalized[node_id] = {
             "id": node_id,
             "title": str(node.get("title", node_id)),
@@ -507,6 +642,7 @@ def _normalize_graph_payload(payload: Any) -> dict[str, dict[str, Any]]:
                 },
             ),
             "misconceptions": node.get("misconceptions", []),
+            "source_evidence": source_evidence[:3],
         }
 
     return normalized or KNOWLEDGE_GRAPH
@@ -590,6 +726,7 @@ async def _get_user_graph(session_id: str) -> dict[str, Any]:
 
 def _validate_question_payload(payload: dict[str, Any]) -> bool:
     """Validate generated question JSON fields."""
+    question_type = str(payload.get("question_type", "mcq")).strip().lower()
     question = payload.get("question")
     options = payload.get("options")
     correct = payload.get("correct")
@@ -598,11 +735,19 @@ def _validate_question_payload(payload: dict[str, Any]) -> bool:
     bloom_label = payload.get("bloom_label")
     if not isinstance(question, str) or not question.strip():
         return False
-    if not isinstance(options, list) or len(options) != 4:
-        return False
-    if not all(isinstance(opt, str) and opt.strip() for opt in options):
-        return False
-    if not isinstance(correct, str) or correct not in options:
+    if question_type == "mcq":
+        if not isinstance(options, list) or len(options) != 4:
+            return False
+        if not all(isinstance(opt, str) and opt.strip() for opt in options):
+            return False
+        if not isinstance(correct, str) or correct not in options:
+            return False
+    elif question_type == "short_answer":
+        if options is not None and (not isinstance(options, list) or len(options) > 0):
+            return False
+        if not isinstance(correct, str) or not correct.strip():
+            return False
+    else:
         return False
     if not isinstance(explanation, str) or not explanation.strip():
         return False
@@ -702,12 +847,92 @@ async def graph(session_id: str | None = None, domain: str | None = None) -> dic
         return err_response(str(e))
 
 
+@app.post("/api/graph/resource/upload", response_model=APIResponse)
+async def upload_graph_resource(
+    file: UploadFile | None = File(default=None),
+    files: list[UploadFile] | None = File(default=None),
+) -> dict[str, Any]:
+    """Upload one or more study resources, merge extracted text, and store reusable context."""
+    try:
+        uploads: list[UploadFile] = []
+        if file is not None:
+            uploads.append(file)
+        if files:
+            uploads.extend(files)
+        if not uploads:
+            return err_response("Upload at least one file.")
+
+        chunks: list[str] = []
+        filenames: list[str] = []
+        mentor_indexing: list[dict[str, Any]] = []
+
+        for uploaded in uploads:
+            payload = await uploaded.read()
+            if not payload:
+                continue
+
+            filename = uploaded.filename or "resource.pdf"
+            extracted_text = _extract_resource_text(filename, payload)
+            cleaned_text = _trim_resource_text(extracted_text, max_chars=10000)
+            if cleaned_text:
+                chunks.append(f"[Source: {filename}]\n{cleaned_text}")
+                filenames.append(filename)
+
+            mentor_indexing.append(await _try_index_resource_for_mentor(filename, payload))
+
+        merged_text = _trim_resource_text("\n\n".join(chunks), max_chars=32000)
+        trimmed = merged_text
+        if not trimmed:
+            return err_response("Could not extract readable text from the file.")
+
+        resource_context_id = str(uuid.uuid4())
+        contexts = get_collection("resource_contexts")
+        await contexts.insert_one(
+            {
+                "resource_context_id": resource_context_id,
+                "filenames": filenames,
+                "files_count": len(filenames),
+                "resource_text": trimmed,
+                "mentor_indexing": mentor_indexing,
+                "created_at": _now_utc(),
+            }
+        )
+
+        return ok_response(
+            {
+                "resource_context_id": resource_context_id,
+                "filenames": filenames,
+                "files_count": len(filenames),
+                "preview": trimmed[:260],
+                "mentor_indexing": mentor_indexing,
+            }
+        )
+    except ValueError as ve:
+        return err_response(str(ve))
+    except Exception as e:
+        logger.error("Graph resource upload failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
 @app.post("/api/graph/generate", response_model=APIResponse)
 async def graph_generate(request: GraphGenerateRequest) -> dict[str, Any]:
     """Generate or fetch a cached graph for a session and domain."""
     try:
-        graph_data = await _resolve_session_graph(request.session_id, request.domain)
-        return ok_response({"session_id": request.session_id, "domain": request.domain, "nodes": list(graph_data.values())})
+        profile_domain = request.domain.strip() or "Machine Learning"
+        profile_goal = str((request.profile or {}).get("goal", "")).strip()
+        resource_text = (request.resource_text or "").strip()
+        if not resource_text and request.resource_context_id:
+            resource_text = await _get_resource_context_text(request.resource_context_id)
+
+        if resource_text:
+            generated = await _generate_resource_graph(profile_domain, profile_goal, resource_text)
+            graph_data = _normalize_graph_payload(generated)
+            await _upsert_dynamic_graph(request.session_id, profile_domain, graph_data)
+            await _persist_domain_graph(request.session_id, profile_domain, graph_data)
+        else:
+            graph_data = await _resolve_session_graph(request.session_id, profile_domain)
+
+        return ok_response({"session_id": request.session_id, "domain": profile_domain, "nodes": list(graph_data.values())})
     except Exception as e:
         logger.error("Graph generate route failed: %s", e, exc_info=True)
         return err_response(str(e))
@@ -721,7 +946,21 @@ async def init_session(request: InitSessionRequest) -> dict[str, Any]:
         session_id = str(uuid.uuid4())
         now = _now_utc()
         profile = _normalize_profile(request.profile)
-        custom_graph = await _resolve_session_graph(session_id, profile.get("domain", "Machine Learning"))
+        domain = str(profile.get("domain", "Machine Learning"))
+        goal = str(profile.get("goal", ""))
+
+        resource_text = ""
+        resource_context_id = str(profile.get("resource_context_id", "")).strip()
+        if resource_context_id:
+            resource_text = await _get_resource_context_text(resource_context_id)
+
+        if resource_text:
+            generated = await _generate_resource_graph(domain, goal, resource_text)
+            custom_graph = _normalize_graph_payload(generated)
+            await _upsert_dynamic_graph(session_id, domain, custom_graph)
+        else:
+            custom_graph = await _resolve_session_graph(session_id, domain)
+
         graph_state = compute_graph_state({}, custom_graph)
 
         user_doc: dict[str, Any] = {
@@ -833,7 +1072,16 @@ async def question(request: QuestionRequest) -> dict[str, Any]:
     try:
         custom_graph = await _get_user_graph(request.session_id)
         node = custom_graph.get(request.node_id, KNOWLEDGE_GRAPH.get(request.node_id, {}))
-        cache_input = f"{request.node_id}{request.bloom_level}{request.student_interest}"
+        mode = (request.question_mode or "mcq").strip().lower()
+        round_num = request.round_num or 1
+        if mode == "mixed":
+            requested_type = "mcq" if round_num % 2 == 1 else "short_answer"
+        elif mode in {"mcq", "short_answer"}:
+            requested_type = mode
+        else:
+            requested_type = "mcq"
+
+        cache_input = f"{request.node_id}{request.bloom_level}{request.student_interest}{requested_type}{round_num}"
         cache_key = f"llm:question:{hashlib.md5(cache_input.encode('utf-8')).hexdigest()}"
 
         cached = await cache_get(cache_key)
@@ -845,6 +1093,7 @@ async def question(request: QuestionRequest) -> dict[str, Any]:
             bloom_level=request.bloom_level,
             bloom_label=BLOOM_LABELS.get(request.bloom_level, "Remember"),
             student_interest=request.student_interest,
+            question_type=requested_type,
         )
 
         try:
@@ -861,12 +1110,13 @@ async def question(request: QuestionRequest) -> dict[str, Any]:
             if not isinstance(parsed, dict) or not _validate_question_payload(parsed):
                 raise ValueError("Invalid question schema from model")
 
+            parsed["question_type"] = requested_type
             parsed["answer"] = parsed["correct"]
             await cache_set(cache_key, parsed, 86400)
             return ok_response(parsed)
         except Exception as e:
             logger.error("Question generation fallback for %s: %s", request.node_id, e, exc_info=True)
-            return ok_response(_question_fallback(node))
+            return ok_response(_question_fallback(node, requested_type))
     except Exception as e:
         logger.error("Question route failed: %s", e, exc_info=True)
         return err_response(str(e))
@@ -977,9 +1227,20 @@ async def grill(request: GrillRequest) -> dict[str, Any]:
             )
             verdict = "PASSED"
 
+        mcq_correct = _is_mcq_answer_correct(
+            user_answer=request.user_answer,
+            correct_answer=(request.correct_answer or ""),
+            options=request.options,
+        )
+        if mcq_correct and verdict != "PASSED":
+            verdict = "PASSED"
+            guru_reply = (
+                "Correct choice. Nice work. In one line, explain why this option fits better than one alternative."
+            )
+
         round_doc = {
             "round_num": request.round_num,
-            "question": request.previous_context[:500],
+            "question": (request.question or request.previous_context)[:500],
             "user_answer": request.user_answer,
             "confidence": request.confidence,
             "guru_reply": guru_reply,

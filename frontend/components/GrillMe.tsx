@@ -160,6 +160,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
   const node = useMemo(() => getNode(nodeId), [nodeId]);
   const nodeTitle = node?.title ?? nodeId;
   const domain = studentProfile?.domain ?? "Machine Learning";
+  const isResultPhase = phase === "result";
 
   // ── Load question ──
   const loadQuestion = useCallback(
@@ -173,7 +174,14 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
       setResources([]);
       setShowMisconceptionBanner(false);
       try {
-        const resp = await getQuestion({ session_id: sessionId!, node_id: nodeId, bloom_level: 1, student_interest: domain });
+        const resp = await getQuestion({
+          session_id: sessionId!,
+          node_id: nodeId,
+          bloom_level: 1,
+          student_interest: domain,
+          round_num: roundNum,
+          question_mode: "mixed",
+        });
         setQuestionText(resp.question || "");
         setOptions(resp.options || []);
         setCorrectAnswer(resp.answer || "");
@@ -269,6 +277,9 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
         confidence,
         round_num: round,
         previous_context: `Misconceptions: ${JSON.stringify(node?.misconceptions || [])}`,
+        question: questionText,
+        options,
+        correct_answer: options.length > 0 ? correctAnswer : undefined,
       });
 
       const passed = resp.passed === true;
@@ -487,8 +498,8 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
       </div>
 
       {/* ── Content ── */}
-      <div className="flex flex-1 flex-col items-center justify-center px-4">
-        <div className="w-full max-w-xl space-y-6">
+      <div className={`flex min-h-0 flex-1 flex-col overflow-y-auto px-4 ${isResultPhase ? "py-4" : "justify-center py-6"}`}>
+        <div className={`mx-auto w-full space-y-6 ${isResultPhase ? "max-w-6xl" : "max-w-xl"}`}>
           {/* ── Phase: Confidence ── */}
           {phase === "confidence" && (
             <div className="animate-fade-in-up text-center">
@@ -533,6 +544,33 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
                     {phase === "question" ? displayedQuestion : questionText}
                     {phase === "question" && <span className="ml-0.5 inline-block h-5 w-0.5 bg-violet-400 animate-blink" />}
                   </p>
+                )}
+
+                {options.length > 0 && (
+                  <div className="mt-4 space-y-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Options</div>
+                    <div className="grid gap-2">
+                      {options.map((option, idx) => {
+                        const isSelected = userAnswer.trim() === option;
+                        return (
+                          <button
+                            key={`${idx}-${option}`}
+                            type="button"
+                            disabled={phase === "evaluating"}
+                            onClick={() => setUserAnswer(option)}
+                            className={`rounded-lg border px-3 py-2 text-left text-sm transition-colors ${
+                              isSelected
+                                ? "border-violet-400/60 bg-violet-500/15 text-violet-100"
+                                : "border-white/[0.08] bg-white/[0.02] text-zinc-300 hover:border-violet-400/35 hover:bg-violet-500/8"
+                            }`}
+                          >
+                            <span className="mr-2 text-zinc-500">{String.fromCharCode(65 + idx)}.</span>
+                            {option}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
               </div>
 
@@ -639,38 +677,157 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
                 {isCorrect ? "Excellent!" : "Not quite right"}
               </h3>
 
-              {sessionMode === "voice" ? (
-                <div className="glass-card mx-auto max-w-md p-5 text-left">
-                  <div className="mb-2 flex items-center gap-2">
-                    <Volume2 className="h-3.5 w-3.5 text-violet-400" />
-                    <span className="text-xs font-semibold text-violet-400">Voice Mentor</span>
+              {!isCorrect && !showMisconceptionBanner ? (
+                <div className="mx-auto grid w-full max-w-6xl gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+                  <div className="space-y-5 lg:text-left">
+                    {sessionMode === "voice" ? (
+                      <div className="glass-card w-full p-5 text-left">
+                        <div className="mb-2 flex items-center gap-2">
+                          <Volume2 className="h-3.5 w-3.5 text-violet-400" />
+                          <span className="text-xs font-semibold text-violet-400">Voice Mentor</span>
+                        </div>
+                        <p className="text-sm leading-relaxed text-zinc-300">
+                          Mentor feedback is delivered by voice. Continue speaking to proceed.
+                        </p>
+                      </div>
+                    ) : (
+                      displayedFeedback && (
+                        <div className="glass-card w-full p-5 text-left">
+                          <div className="mb-2 flex items-center gap-2">
+                            <Volume2 className="h-3.5 w-3.5 text-violet-400" />
+                            <span className="text-xs font-semibold text-violet-400">Guru Feedback</span>
+                          </div>
+                          <p className="text-sm leading-relaxed text-zinc-300">{displayedFeedback}</p>
+                        </div>
+                      )
+                    )}
+
+                    {options.length > 0 && (
+                      <div className="glass-card w-full p-5 text-left">
+                        <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500">Question recap</div>
+                        <p className="mb-3 text-sm leading-relaxed text-zinc-300">{questionText}</p>
+                        <div className="space-y-2">
+                          {options.map((option, idx) => {
+                            const isChosen = lastStudentAnswer.trim() === option;
+                            const isCorrectOption = correctAnswer.trim() === option;
+                            return (
+                              <div
+                                key={`result-${idx}-${option}`}
+                                className={`rounded-lg border px-3 py-2 text-sm ${
+                                  isCorrectOption
+                                    ? "border-emerald-400/50 bg-emerald-500/12 text-emerald-100"
+                                    : isChosen
+                                      ? "border-rose-400/50 bg-rose-500/12 text-rose-100"
+                                      : "border-white/[0.08] bg-white/[0.02] text-zinc-300"
+                                }`}
+                              >
+                                <span className="mr-2 text-zinc-500">{String.fromCharCode(65 + idx)}.</span>
+                                {option}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="relative z-50 flex justify-center gap-3 lg:justify-start">
+                      <button type="button" onClick={handleRetry} className="btn-primary">
+                        {round >= MAX_ROUNDS ? "Finish" : "Next Round"}
+                      </button>
+                      <button type="button" onClick={onClose} className="btn-ghost">
+                        Back to Map
+                      </button>
+                    </div>
                   </div>
-                  <p className="text-sm leading-relaxed text-zinc-300">
-                    Mentor feedback is delivered by voice. Continue speaking to proceed.
-                  </p>
+
+                  <aside className="glass-card w-full p-4 text-left lg:sticky lg:top-4 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto">
+                    <div className="mb-2 text-sm font-semibold text-zinc-200">Recommended Resources</div>
+                    {isLoadingResources && (
+                      <div className="text-xs text-zinc-400">Fetching curated videos...</div>
+                    )}
+                    {!isLoadingResources && resources.length === 0 && (
+                      <div className="text-xs text-zinc-500">No resources found right now. Try next round.</div>
+                    )}
+                    {!isLoadingResources && resources.length > 0 && (
+                      <div className="grid gap-2">
+                        {resources.slice(0, 2).map((item) => (
+                          <div
+                            key={item.url}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => window.open(item.url, "_blank", "noopener,noreferrer")}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                window.open(item.url, "_blank", "noopener,noreferrer");
+                              }
+                            }}
+                            className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3 text-left transition-colors hover:border-violet-500/40 hover:bg-violet-500/5"
+                          >
+                            <a href={item.url} target="_blank" rel="noreferrer" className="mb-1 block text-sm font-medium text-zinc-200 line-clamp-2 hover:text-violet-200" onClick={(event) => event.stopPropagation()}>
+                              {item.title}
+                            </a>
+                            <div className="text-[11px] text-zinc-500">{item.channel} • {item.duration_str}</div>
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {inferResourceTags(item, nodeTitle, confidence, round).map((tag) => (
+                                <span
+                                  key={`${item.url}-${tag}`}
+                                  className="rounded-full border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[10px] font-medium text-violet-300"
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                            {item.timestamps && item.timestamps.length > 0 && (
+                              <div className="mt-3 space-y-1.5">
+                                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Jump to topic</div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {item.timestamps.slice(0, 3).map((stamp, idx) => {
+                                    const sec = timestampToSeconds(stamp.time);
+                                    const jumpUrl = `${item.url}&t=${sec}s`;
+                                    return (
+                                      <span
+                                        key={`${item.url}-${stamp.time}-${idx}`}
+                                        className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] text-cyan-200"
+                                      >
+                                        <a href={jumpUrl} target="_blank" rel="noreferrer" className="font-semibold hover:text-cyan-100" onClick={(event) => event.stopPropagation()}>
+                                          {stamp.time}
+                                        </a>
+                                        <span className="text-cyan-300/80">{stamp.topic}</span>
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </aside>
                 </div>
               ) : (
-                displayedFeedback && (
+                (sessionMode === "voice" ? (
                   <div className="glass-card mx-auto max-w-md p-5 text-left">
                     <div className="mb-2 flex items-center gap-2">
                       <Volume2 className="h-3.5 w-3.5 text-violet-400" />
-                      <span className="text-xs font-semibold text-violet-400">Guru Feedback</span>
+                      <span className="text-xs font-semibold text-violet-400">Voice Mentor</span>
                     </div>
-                    <p className="text-sm leading-relaxed text-zinc-300">{displayedFeedback}</p>
+                    <p className="text-sm leading-relaxed text-zinc-300">
+                      Mentor feedback is delivered by voice. Continue speaking to proceed.
+                    </p>
                   </div>
-                )
-              )}
-
-              {/* Actions */}
-              {!isCorrect && !showMisconceptionBanner && (
-                <div className="flex justify-center gap-3">
-                  <button type="button" onClick={handleRetry} className="btn-primary">
-                    {round >= MAX_ROUNDS ? "Finish" : "Next Round"}
-                  </button>
-                  <button type="button" onClick={onClose} className="btn-ghost">
-                    Back to Map
-                  </button>
-                </div>
+                ) : (
+                  displayedFeedback && (
+                    <div className="glass-card mx-auto max-w-md p-5 text-left">
+                      <div className="mb-2 flex items-center gap-2">
+                        <Volume2 className="h-3.5 w-3.5 text-violet-400" />
+                        <span className="text-xs font-semibold text-violet-400">Guru Feedback</span>
+                      </div>
+                      <p className="text-sm leading-relaxed text-zinc-300">{displayedFeedback}</p>
+                    </div>
+                  )
+                ))
               )}
             </div>
           )}
@@ -695,67 +852,6 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
         />
       )}
 
-      {phase === "result" && isCorrect === false && !showMisconceptionBanner && (
-        <div className="absolute bottom-4 left-1/2 z-40 w-full max-w-3xl -translate-x-1/2 px-4">
-          <div className="glass-card p-4">
-            <div className="mb-2 text-sm font-semibold text-zinc-200">Recommended Resources</div>
-            {isLoadingResources && (
-              <div className="text-xs text-zinc-400">Fetching curated videos...</div>
-            )}
-            {!isLoadingResources && resources.length === 0 && (
-              <div className="text-xs text-zinc-500">No resources found right now. Try next round.</div>
-            )}
-            {!isLoadingResources && resources.length > 0 && (
-              <div className="grid gap-2 md:grid-cols-2">
-                {resources.slice(0, 2).map((item) => (
-                  <a
-                    key={item.url}
-                    href={item.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3 text-left transition-colors hover:border-violet-500/40 hover:bg-violet-500/5"
-                  >
-                    <div className="mb-1 text-sm font-medium text-zinc-200 line-clamp-2">{item.title}</div>
-                    <div className="text-[11px] text-zinc-500">{item.channel} • {item.duration_str}</div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {inferResourceTags(item, nodeTitle, confidence, round).map((tag) => (
-                        <span
-                          key={`${item.url}-${tag}`}
-                          className="rounded-full border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[10px] font-medium text-violet-300"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                    {item.timestamps && item.timestamps.length > 0 && (
-                      <div className="mt-3 space-y-1.5">
-                        <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Jump to topic</div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {item.timestamps.slice(0, 3).map((stamp, idx) => {
-                            const sec = timestampToSeconds(stamp.time);
-                            const jumpUrl = `${item.url}&t=${sec}s`;
-                            return (
-                              <span
-                                key={`${item.url}-${stamp.time}-${idx}`}
-                                className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] text-cyan-200"
-                              >
-                                <a href={jumpUrl} target="_blank" rel="noreferrer" className="font-semibold hover:text-cyan-100">
-                                  {stamp.time}
-                                </a>
-                                <span className="text-cyan-300/80">{stamp.topic}</span>
-                              </span>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </a>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

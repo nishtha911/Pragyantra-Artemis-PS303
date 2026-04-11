@@ -2,6 +2,7 @@
 
 import { Check, Sparkles } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { uploadGraphResource } from "../lib/api";
 
 interface OnboardingProfile {
   domain: string;
@@ -9,6 +10,7 @@ interface OnboardingProfile {
   experience: number;
   style: string;
   deadline: string;
+  resourceContextId?: string;
 }
 
 interface AriaChatOnboardingProps {
@@ -50,7 +52,12 @@ export default function AriaChatOnboarding({ onComplete }: AriaChatOnboardingPro
     experience: 3,
     style: "",
     deadline: "",
+    resourceContextId: "",
   });
+  const [isUploadingResource, setIsUploadingResource] = useState(false);
+  const [resourceUploadError, setResourceUploadError] = useState("");
+  const [resourceUploadNames, setResourceUploadNames] = useState<string[]>([]);
+  const [mentorIndexedCount, setMentorIndexedCount] = useState(0);
 
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -114,6 +121,23 @@ export default function AriaChatOnboarding({ onComplete }: AriaChatOnboardingPro
       { role: "user", text: `Experience level: ${profile.experience}/5` },
     ]);
     setStep(step + 1);
+  }
+
+  async function handleResourceUpload(files: File[]) {
+    if (!files.length) return;
+    setIsUploadingResource(true);
+    setResourceUploadError("");
+    try {
+      const uploaded = await uploadGraphResource(files);
+      setProfile((prev) => ({ ...prev, resourceContextId: uploaded.resource_context_id }));
+      setResourceUploadNames(uploaded.filenames);
+      setMentorIndexedCount(uploaded.mentor_indexing.filter((item) => item.status === "uploaded" || item.status === "existing").length);
+    } catch (error: unknown) {
+      const message = error instanceof Error && error.message ? error.message : "Failed to upload resource";
+      setResourceUploadError(message);
+    } finally {
+      setIsUploadingResource(false);
+    }
   }
 
   const renderOptions = useMemo(() => {
@@ -265,6 +289,38 @@ export default function AriaChatOnboarding({ onComplete }: AriaChatOnboardingPro
                     Send
                   </button>
                 </form>
+              </div>
+            )}
+
+            {STEPS[step]?.key === "domain" && (
+              <div className="mx-auto max-w-md rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3.5 text-left">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">Optional LMS Input</p>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+                  Upload your question paper or notes (PDF/TXT/MD/CSV). Arivon will shape your knowledge graph around this material.
+                </p>
+                <label className="mt-3 block cursor-pointer rounded-xl border border-dashed border-white/[0.12] px-3 py-2.5 text-xs text-zinc-300 hover:border-violet-400/40 hover:bg-white/[0.03]">
+                  <input
+                    type="file"
+                    accept=".pdf,.txt,.md,.csv"
+                    className="hidden"
+                    multiple
+                    onChange={(e) => {
+                      const picked = e.target.files ? Array.from(e.target.files) : [];
+                      if (picked.length > 0) {
+                        void handleResourceUpload(picked);
+                      }
+                    }}
+                  />
+                  {isUploadingResource ? "Uploading and extracting text..." : "Choose one or more resource files"}
+                </label>
+                {resourceUploadNames.length > 0 && (
+                  <p className="mt-2 text-xs text-emerald-300">
+                    Linked {resourceUploadNames.length} resource(s). Mentor indexed {mentorIndexedCount} PDF(s).
+                  </p>
+                )}
+                {resourceUploadError && (
+                  <p className="mt-2 text-xs text-rose-300">{resourceUploadError}</p>
+                )}
               </div>
             )}
           </div>

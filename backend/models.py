@@ -35,6 +35,8 @@ class QuestionRequest(LearnIQModel):
     bloom_level: int = Field(ge=1, le=6)
     student_interest: str
     session_id: str
+    round_num: int | None = Field(default=None, ge=1, le=3)
+    question_mode: str | None = None
 
 
 class GrillStartRequest(LearnIQModel):
@@ -54,6 +56,9 @@ class GrillRequest(LearnIQModel):
     confidence: int = Field(ge=1, le=5)
     round_num: int = Field(ge=1, le=3)
     previous_context: str
+    question: str | None = None
+    options: list[str] | None = None
+    correct_answer: str | None = None
 
 
 class GrillCompleteRequest(LearnIQModel):
@@ -113,6 +118,8 @@ class GraphGenerateRequest(LearnIQModel):
     session_id: str
     domain: str
     profile: dict[str, Any]
+    resource_context_id: str | None = None
+    resource_text: str | None = None
 
 
 class APIResponse(LearnIQModel):

@@ -23,6 +23,11 @@ interface KnowledgeGraphProps {
   unresolvedNodeIds?: string[];
 }
 
+interface EvidencePanelState {
+  nodeTitle: string;
+  evidence: string[];
+}
+
 
 /* ── State‑derived visuals ── */
 function stateStyles(state: NodeState): {
@@ -69,6 +74,11 @@ function LearnNode({ data }: NodeProps) {
   const s = stateStyles(data.state as NodeState);
   const retention: number = typeof data.retention === "number" ? data.retention : 0;
   const hasUnresolved: boolean = data.unresolved === true;
+  const evidenceCount: number = typeof data.evidenceCount === "number" ? data.evidenceCount : 0;
+  const evidencePreview: string = typeof data.evidencePreview === "string" ? data.evidencePreview : "";
+  const evidenceItems: string[] = Array.isArray(data.evidenceItems)
+    ? data.evidenceItems.filter((item: unknown): item is string => typeof item === "string" && item.trim().length > 0)
+    : [];
 
   return (
     <div
@@ -108,11 +118,28 @@ function LearnNode({ data }: NodeProps) {
         )}
 
         {/* State badge */}
-        <div
-          className="mb-2 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider"
-          style={{ color: s.labelColor, background: `${s.labelColor}15` }}
-        >
-          {s.label}
+        <div className="mb-2 flex items-center gap-1.5">
+          <div
+            className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider"
+            style={{ color: s.labelColor, background: `${s.labelColor}15` }}
+          >
+            {s.label}
+          </div>
+          {evidenceCount > 0 && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (typeof data.onOpenEvidence === "function") {
+                  data.onOpenEvidence(String(data.label || "Concept"), evidenceItems);
+                }
+              }}
+              className="inline-flex items-center rounded-full border border-cyan-400/25 bg-cyan-400/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-300 transition-colors hover:border-cyan-300/45 hover:bg-cyan-300/15"
+              title={evidencePreview || "Source grounded"}
+            >
+              src {evidenceCount}
+            </button>
+          )}
         </div>
 
         {/* Title */}
@@ -140,6 +167,12 @@ function LearnNode({ data }: NodeProps) {
             />
           </div>
         )}
+
+        {evidenceCount > 0 && (
+          <p className="mt-1.5 truncate text-[10px] text-cyan-200/70" title={evidencePreview || "Grounded in uploaded resource"}>
+            Grounded in uploaded source
+          </p>
+        )}
       </div>
 
       <Handle type="source" position={Position.Bottom} className="!bg-transparent !border-0" />
@@ -165,6 +198,17 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
 
   const lockedTimerRef = useRef<number | null>(null);
   const [lockedTooltipNodeId, setLockedTooltipNodeId] = useState<string | null>(null);
+  const [evidencePanel, setEvidencePanel] = useState<EvidencePanelState | null>(null);
+
+  const parseEvidence = useCallback((raw: string) => {
+    const match = raw.match(/^\[Source:\s*([^\]]+)\]\s*(.*)$/i);
+    if (!match) {
+      return { source: "Uploaded Resource", snippet: raw.trim() };
+    }
+    const source = match[1].trim() || "Uploaded Resource";
+    const snippet = (match[2] || "").trim() || raw.trim();
+    return { source, snippet };
+  }, []);
 
   const allNodes = useMemo(() => Object.values(customGraph || {}), [customGraph]);
   const currentState = useMemo(
@@ -180,12 +224,29 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
         id: n.id,
         type: "learnNode",
         position: n.position,
-        data: {
-          label: n.title,
-          state: currentState[n.id] ?? "locked",
-          retention: fsrsStates[n.id]?.retentionPercent ?? 0,
-          unresolved: unresolvedSet.has(n.id),
-        },
+        data: (() => {
+          let sourceEvidenceRaw: unknown[] = [];
+          const camelEvidence = (n as KnowledgeNode).sourceEvidence;
+          const snakeEvidence = (n as KnowledgeNode).source_evidence;
+          if (Array.isArray(camelEvidence)) {
+            sourceEvidenceRaw = camelEvidence;
+          } else if (Array.isArray(snakeEvidence)) {
+            sourceEvidenceRaw = snakeEvidence;
+          }
+          const sourceEvidence = sourceEvidenceRaw.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+          return {
+            label: n.title,
+            state: currentState[n.id] ?? "locked",
+            retention: fsrsStates[n.id]?.retentionPercent ?? 0,
+            unresolved: unresolvedSet.has(n.id),
+            evidenceCount: sourceEvidence.length,
+            evidencePreview: sourceEvidence[0] ?? "",
+            evidenceItems: sourceEvidence,
+            onOpenEvidence: (nodeTitle: string, evidence: string[]) => {
+              setEvidencePanel({ nodeTitle, evidence });
+            },
+          };
+        })(),
       })),
     [allNodes, currentState, fsrsStates, unresolvedSet],
   );
@@ -279,6 +340,36 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
           </div>
         ))}
       </div>
+
+      {/* Source Evidence Panel */}
+      {evidencePanel && (
+        <aside className="absolute right-4 top-20 z-30 w-[340px] max-w-[calc(100%-2rem)] rounded-2xl border border-cyan-400/20 bg-void/85 p-4 backdrop-blur-xl">
+          <div className="mb-3 flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-cyan-300">Source Traceability</p>
+              <h4 className="mt-1 text-sm font-semibold text-zinc-100">{evidencePanel.nodeTitle}</h4>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEvidencePanel(null)}
+              className="rounded-lg border border-white/[0.08] px-2 py-1 text-xs text-zinc-400 transition-colors hover:text-white"
+            >
+              Close
+            </button>
+          </div>
+          <div className="max-h-[300px] space-y-2.5 overflow-y-auto pr-1">
+            {evidencePanel.evidence.map((entry, idx) => {
+              const parsed = parseEvidence(entry);
+              return (
+                <div key={`${parsed.source}-${idx}`} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-cyan-300">{parsed.source}</p>
+                  <p className="text-xs leading-relaxed text-zinc-300">{parsed.snippet}</p>
+                </div>
+              );
+            })}
+          </div>
+        </aside>
+      )}
     </div>
   );
 }

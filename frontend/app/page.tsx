@@ -59,63 +59,115 @@ function FullScreenSpinner() {
 
 /* ── Premium Sign-In Hero ── */
 function SignInHero() {
+  const pillars = [
+    "Confidence-aware diagnostics",
+    "Adaptive grill rounds",
+    "FSRS memory scheduling",
+    "Graph-first learning path",
+  ];
+
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center px-4">
-      {/* Gradient glow behind logo */}
+    <div className="relative flex min-h-screen items-center px-4 py-10 sm:px-6 lg:px-10">
+      {/* Atmosphere */}
       <div
-        className="absolute left-1/2 top-1/3 -translate-x-1/2 -translate-y-1/2"
+        className="pointer-events-none absolute inset-0"
         style={{
-          width: 600,
-          height: 400,
-          background: "radial-gradient(ellipse, rgba(124,58,237,0.15), transparent 70%)",
-          filter: "blur(80px)",
-          pointerEvents: "none",
+          background:
+            "radial-gradient(900px 420px at 12% 14%, rgba(34, 211, 238, 0.14), transparent 72%), radial-gradient(760px 420px at 88% 82%, rgba(139, 92, 246, 0.18), transparent 75%)",
         }}
       />
+      <div className="pointer-events-none absolute inset-0 opacity-20" style={{ backgroundImage: "linear-gradient(rgba(255,255,255,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.06) 1px, transparent 1px)", backgroundSize: "52px 52px" }} />
 
-      <div className="animate-fade-in-up relative z-10 flex flex-col items-center text-center">
-        {/* Logo */}
-        <div className="mb-4 flex items-center gap-2.5">
-          <div className="relative flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.03] shadow-glow-violet">
-            <Image src="/arivon-logo.png" alt="Arivon" width={34} height={34} className="object-contain" priority />
+      <div className="animate-fade-in-up relative z-10 mx-auto grid w-full max-w-6xl grid-cols-1 gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+        <section className="glass-card relative overflow-hidden rounded-3xl p-7 sm:p-9">
+          <div className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full bg-cyan-300/10 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-24 -left-16 h-72 w-72 rounded-full bg-violet-500/12 blur-3xl" />
+
+          <div className="relative mb-6 flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.03] shadow-glow-violet">
+              <Image src="/arivon-logo.png" alt="Arivon" width={34} height={34} className="object-contain" priority />
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-400">Neural Learning System</p>
+              <span className="text-2xl font-bold tracking-tight text-white">
+                Ari<span className="gradient-text">von</span>
+              </span>
+            </div>
           </div>
-          <span className="text-2xl font-bold tracking-tight text-white">
-            Ari<span className="gradient-text">von</span>
-          </span>
-        </div>
 
-        {/* Tagline */}
-        <h1 className="mb-2 max-w-md text-4xl font-bold leading-tight tracking-tight text-white">
-          Master anything with
-          <br />
-          <span className="gradient-text">adaptive intelligence</span>
-        </h1>
-        <p className="mb-10 max-w-sm text-base leading-relaxed text-zinc-400">
-          An AI-powered learning platform that understands how you think, where
-          you struggle, and what you need next.
-        </p>
+          <h1 className="max-w-2xl text-balance text-4xl font-semibold leading-[1.08] tracking-tight text-white sm:text-5xl">
+            Build a learning loop that adapts to your thinking, not just your answers.
+          </h1>
+          <p className="mt-4 max-w-2xl text-pretty text-base leading-relaxed text-zinc-300 sm:text-[17px]">
+            Arivon maps your conceptual graph, measures calibration gaps, and schedules reviews before forgetting happens. The result is a focused, evolving study system tailored to your cognition.
+          </p>
 
-        {/* Auth Buttons */}
-        <div className="flex items-center gap-3">
-          <SignInButton mode="modal">
-            <button type="button" className="btn-primary flex items-center gap-2 px-6 py-3 text-base">
-              <Sparkles className="h-4 w-4" />
-              Sign In
-            </button>
-          </SignInButton>
-          <SignUpButton mode="modal">
-            <button type="button" className="btn-ghost px-6 py-3 text-base">
-              Create Account
-            </button>
-          </SignUpButton>
-        </div>
+          <div className="mt-7 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {pillars.map((item) => (
+              <div key={item} className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-3.5 py-2.5 text-sm text-zinc-200">
+                {item}
+              </div>
+            ))}
+          </div>
 
-        {/* Feature Pills */}
-        <div className="mt-12 flex flex-wrap items-center justify-center gap-3">
-          {["Metacognition Tracking", "Adaptive Questions", "Memory Scheduling", "Knowledge Graph"].map((f) => (
+          <div className="mt-7 flex flex-wrap items-center gap-3">
+            <SignInButton mode="modal">
+              <button type="button" className="btn-primary flex items-center gap-2 px-6 py-3 text-base">
+                <Sparkles className="h-4 w-4" />
+                Enter Arivon
+              </button>
+            </SignInButton>
+            <SignUpButton mode="modal">
+              <button type="button" className="btn-ghost px-6 py-3 text-base">
+                Create Account
+              </button>
+            </SignUpButton>
+            <span className="text-xs text-zinc-500">No setup friction. Resume where you left off.</span>
+          </div>
+        </section>
+
+        <section className="glass-card relative overflow-hidden rounded-3xl p-6 sm:p-7">
+          <div className="mb-5 flex items-center justify-between">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-400">Live Learning Signal</p>
+            <span className="rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-emerald-300">
+              Active
+            </span>
+          </div>
+
+          <div className="space-y-3">
+            {[72, 54, 84, 63, 91].map((value, idx) => (
+              <div key={`${value}-${idx}`} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+                <div className="mb-2 flex items-center justify-between text-xs">
+                  <span className="text-zinc-300">Node {idx + 1}</span>
+                  <span className="font-semibold tabular-nums text-zinc-100">{value}%</span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-violet-400 to-emerald-400 transition-all duration-700"
+                    style={{ width: `${value}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5">
+            <p className="text-xs uppercase tracking-[0.14em] text-zinc-500">Current Focus</p>
+            <p className="mt-1 text-sm font-medium text-zinc-100">Gradient Descent Intuition</p>
+            <p className="mt-1 text-xs leading-relaxed text-zinc-400">Overconfidence detected in step-size reasoning. Next action: targeted grill with misconception correction.</p>
+          </div>
+        </section>
+
+        <div className="col-span-1 flex flex-wrap items-center gap-3 px-1 lg:col-span-2">
+          {[
+            "Metacognition Tracking",
+            "Adaptive Questions",
+            "Memory Scheduling",
+            "Knowledge Graph",
+          ].map((f) => (
             <span
               key={f}
-              className="rounded-full border border-white/[0.06] bg-white/[0.02] px-3.5 py-1.5 text-xs font-medium text-zinc-500"
+              className="rounded-full border border-white/[0.06] bg-white/[0.02] px-3.5 py-1.5 text-xs font-medium text-zinc-400"
             >
               {f}
             </span>
@@ -410,6 +462,7 @@ function HomePageContent() {
               interest: profile.style || "visual",
               deadline: profile.deadline,
               selfRatedLevel: profile.experience,
+              resourceContextId: profile.resourceContextId,
             });
             setScreen("dashboard");
           }}

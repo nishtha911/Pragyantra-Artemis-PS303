@@ -35,8 +35,8 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
     grillMaxStreak,
     metacognition,
     fsrsStates,
+    masteryMap,
     misconceptionHistory,
-    sessionCreatedAt,
     customGraph,
     setScreen,
   } = useLearnIQStore(
@@ -47,8 +47,8 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
       grillMaxStreak: state.grillMaxStreak,
       metacognition: state.metacognition,
       fsrsStates: state.fsrsStates,
+      masteryMap: state.masteryMap,
       misconceptionHistory: state.misconceptionHistory,
-      sessionCreatedAt: state.sessionCreatedAt,
       customGraph: state.customGraph,
       setScreen: state.setScreen,
     })),
@@ -56,22 +56,23 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
 
   const nodesForShields = customGraph ? Object.values(customGraph) : getAllNodes();
 
-  const fallbackStartMs = sessionCreatedAt ? new Date(sessionCreatedAt).getTime() : Date.now();
-  const fallbackElapsedDays = Math.max(0, (Date.now() - fallbackStartMs) / (1000 * 60 * 60 * 24));
-  const beginnerFallbackStability = 1.6;
-  const fallbackRetention = computeMemoryShield(
-    beginnerFallbackStability,
-    new Date(Date.now() - fallbackElapsedDays * 86400000).toISOString(),
-  );
+  function deriveRetentionFromMastery(nodeId: string): number | null {
+    const mastery = masteryMap[nodeId];
+    if (!mastery) return null;
+    if (mastery === "mastered") return 88;
+    if (mastery === "review_needed") return 68;
+    if (mastery === "beginner") return 42;
+    return 24;
+  }
 
   const strongestGap = [...metacognition].sort(
     (a, b) => Math.abs(b.gap) - Math.abs(a.gap),
   )[0];
 
-  const misconceptionRows = misconceptionHistory.slice(0, 5).map((row) => {
+  const misconceptionRows = misconceptionHistory.slice(0, 5).map((row, index) => {
     const typed = row as Record<string, unknown>;
     return {
-      id: typeof typed._id === "string" ? typed._id : `${Math.random()}`,
+      id: typeof typed._id === "string" ? typed._id : `${typed.node_title ?? "node"}-${index}`,
       name: typeof typed.misconception_name === "string" ? typed.misconception_name : "Unlabeled",
       nodeTitle: typeof typed.node_title === "string" ? typed.node_title : "Unknown",
       resolved: typed.resolved === true,
@@ -175,8 +176,11 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
           <div className="grid grid-cols-3 gap-3 sm:grid-cols-5">
             {nodesForShields.map((node) => {
               const fsrs = fsrsStates[node.id];
-              const retention = fsrs ? computeMemoryShield(fsrs.stability, fsrs.lastReviewedAt) : fallbackRetention;
-              const stroke = shieldColor(retention);
+              const computedRetention = fsrs
+                ? computeMemoryShield(fsrs.stability, fsrs.lastReviewedAt)
+                : deriveRetentionFromMastery(node.id);
+              const retention = computedRetention ?? 0;
+              const stroke = computedRetention === null ? "#52525b" : shieldColor(retention);
               const radius = 16;
               const circumference = 2 * Math.PI * radius;
               const dashOffset = circumference - (Math.max(0, Math.min(100, retention)) / 100) * circumference;
@@ -203,7 +207,7 @@ export default function SummaryCard({ onKeepLearning }: SummaryCardProps) {
                     />
                   </svg>
                   <p className="mt-2 text-[11px] font-medium text-zinc-300">{displayTitle}</p>
-                  <p className="text-[10px] tabular-nums text-zinc-600">{Math.round(retention)}%</p>
+                  <p className="text-[10px] tabular-nums text-zinc-600">{computedRetention === null ? "Not reviewed" : `${Math.round(retention)}%`}</p>
                 </div>
               );
             })}

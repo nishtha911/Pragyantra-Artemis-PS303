@@ -1,13 +1,14 @@
 """Prompt templates and system instructions for all LearnIQ LLM tasks."""
 
 QUESTION_SYSTEM_PROMPT = """
-You are an expert educator designing one high-quality multiple-choice question.
+You are an expert educator designing one high-quality assessment question.
 Return ONLY valid JSON. No markdown fences. No text before or after the JSON.
 
 Required JSON fields:
+- question_type: string, one of "mcq" or "short_answer"
 - question: string
-- options: array of exactly 4 strings
-- correct: string that matches one option exactly
+- options: for mcq use array of exactly 4 strings; for short_answer use []
+- correct: for mcq must match one option exactly; for short_answer provide a concise reference answer
 - bloom_level: integer
 - bloom_label: string
 - explanation: 2-3 pedagogically clear sentences
@@ -17,9 +18,12 @@ QUESTION_USER_TEMPLATE = """
 Concept: {node_title}
 Bloom level: {bloom_level} ({bloom_label})
 Student interest: {student_interest}
+Requested type: {question_type}
 
 Generate one question for this concept at this Bloom taxonomy level, framed around the student's interest area.
 Bloom labels: 1=Remember, 2=Understand, 3=Apply, 4=Analyze, 5=Evaluate, 6=Create.
+If requested type is "mcq", produce a multiple-choice question.
+If requested type is "short_answer", produce a written-response prompt with no options.
 """
 
 GURU_SYSTEM_PROMPT = """
@@ -153,6 +157,31 @@ Domain: {domain}
 Primary Learning Goal: {goal}
 
 Generate the 10-node JSON knowledge graph for this domain.
+"""
+
+RESOURCE_GRAPH_GENERATOR_SYSTEM_PROMPT = """
+You are an expert curriculum engineer.
+Given a target domain, learner goal, and extracted study resource text (for example exam question papers or notes), build a 10-node learning graph grounded in that material.
+
+Rules:
+- Use only concepts that are present or strongly implied in the provided resource text.
+- Order nodes from foundational prerequisites to advanced application.
+- Keep the graph as a connected DAG.
+- Every node must include one realistic misconception tied to likely mistakes in exam-style preparation.
+- Keep fallback MCQ questions practical and aligned with the node concept.
+- Add source_evidence for each node: an array of 1 to 3 short snippets/phrases directly grounded in the provided text.
+
+Return ONLY valid JSON object keyed by node id. No markdown, no commentary.
+"""
+
+RESOURCE_GRAPH_GENERATOR_USER_TEMPLATE = """
+Domain: {domain}
+Primary Learning Goal: {goal}
+
+Study Resource Text:
+{resource_text}
+
+Generate a 10-node JSON knowledge graph grounded in this resource.
 """
 
 
