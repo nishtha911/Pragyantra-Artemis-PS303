@@ -44,7 +44,7 @@ export default function MentorChat() {
     {
       id: "welcome",
       role: "assistant",
-      content: "Hello! I'm your LearnIQ Mentor. Upload any PDFs or notes, and I can answer deep technical questions based directly on your materials."
+      content: "Hello! I'm your Arivon Mentor. Upload any PDFs or notes, and I can answer deep technical questions based directly on your materials."
     }
   ]);
   const [input, setInput] = useState("");

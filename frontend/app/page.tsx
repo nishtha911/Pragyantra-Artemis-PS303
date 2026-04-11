@@ -2,6 +2,7 @@
 
 import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import { BookOpen, Bot, ChevronRight, LayoutDashboard, Network, ShieldCheck, Sparkles } from "lucide-react";
+import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
@@ -72,11 +73,11 @@ function SignInHero() {
       <div className="animate-fade-in-up relative z-10 flex flex-col items-center text-center">
         {/* Logo */}
         <div className="mb-4 flex items-center gap-2.5">
-          <div className="relative flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-glow-violet">
-            <Network className="h-5 w-5 text-white" strokeWidth={2.5} />
+          <div className="relative flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.03] shadow-glow-violet">
+            <Image src="/arivon-logo.png" alt="Arivon" width={34} height={34} className="object-contain" priority />
           </div>
           <span className="text-2xl font-bold tracking-tight text-white">
-            Learn<span className="gradient-text">IQ</span>
+            Ari<span className="gradient-text">von</span>
           </span>
         </div>
 
@@ -146,15 +147,15 @@ function Navbar({
   const domains = ["Machine Learning", "Web Development", "DSA", "System Design", "Business"];
 
   return (
-    <nav className="glass-navbar sticky top-0 z-50 flex h-14 items-center justify-between px-5">
+    <nav className="glass-navbar sticky top-0 z-50 flex h-16 items-center justify-between px-5 md:px-6">
       {/* Left — Logo + Breadcrumb */}
       <div className="flex items-center gap-3">
         <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-indigo-600">
-            <Network className="h-3.5 w-3.5 text-white" strokeWidth={2.5} />
+          <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg border border-white/[0.08] bg-white/[0.03]">
+            <Image src="/arivon-logo.png" alt="Arivon" width={24} height={24} className="object-contain" />
           </div>
           <span className="hidden text-sm font-semibold tracking-tight text-white sm:inline">
-            Learn<span className="gradient-text">IQ</span>
+            Ari<span className="gradient-text">von</span>
           </span>
         </div>
 
@@ -167,7 +168,7 @@ function Navbar({
             <button
               type="button"
               onClick={onToggleDomainMenu}
-              className="flex items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.02] px-2.5 py-1 text-[11px] font-medium tracking-wide text-zinc-400 hover:bg-white/[0.06] transition-colors"
+              className="flex items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-xs font-medium tracking-wide text-zinc-300 transition-colors hover:bg-white/[0.06]"
             >
               <BookOpen className="h-3 w-3 text-violet-400" />
               {domain}
@@ -206,20 +207,20 @@ function Navbar({
       {/* Right — Actions */}
       <div className="flex items-center gap-2.5">
         {/* Calibration */}
-        <div className="flex items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.02] px-2.5 py-1">
+        <div className="hidden items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.02] px-3 py-1.5 sm:flex">
           <ShieldCheck className="h-3 w-3 text-violet-400" />
-          <span className="text-[11px] font-semibold tabular-nums text-zinc-300">{calibrationScore}%</span>
+          <span className="text-xs font-semibold tabular-nums text-zinc-200">{calibrationScore}%</span>
         </div>
 
-        <button type="button" onClick={() => onNav("dashboard")} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs">
+        <button type="button" onClick={() => onNav("dashboard")} className="btn-ghost flex items-center gap-1.5 px-4 py-2 text-sm">
           <LayoutDashboard className="h-3 w-3" />
           Dashboard
         </button>
-        <button type="button" onClick={() => onNav("mentor")} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs">
+        <button type="button" onClick={() => onNav("mentor")} className="btn-ghost flex items-center gap-1.5 px-4 py-2 text-sm">
           <Bot className="h-3 w-3" />
           Mentor
         </button>
-        <button type="button" onClick={() => onNav("summary")} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs">
+        <button type="button" onClick={() => onNav("summary")} className="btn-ghost flex items-center gap-1.5 px-4 py-2 text-sm">
           <ShieldCheck className="h-3 w-3" />
           Summary
         </button>
