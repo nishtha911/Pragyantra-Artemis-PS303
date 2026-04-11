@@ -31,12 +31,18 @@ MANIFEST
 
 # Environments
 .env
+.env.local
+.env.*.local
 .venv
 env/
 venv/
 ENV/
 env.bak/
 venv.bak/
+
+# Logs
+*.log
+build_log.txt
 
 # OS/Editor
 .DS_Store
