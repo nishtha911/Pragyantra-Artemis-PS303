@@ -1,0 +1,1065 @@
+"""FastAPI application entrypoint for LearnIQ backend."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import uuid
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from dotenv import load_dotenv
+
+load_dotenv()  # MUST be before any env reads
+
+from bson import ObjectId
+from fastapi import FastAPI, File, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
+from openai import AsyncOpenAI
+
+try:
+    from backend.adaptive_logic import (
+        calculate_mastery,
+        calculate_retention,
+        compute_calibration_score,
+        compute_graph_state,
+        compute_metacognition,
+        get_calibration_rank,
+        update_fsrs,
+    )
+    from backend.db.mongo import connect_mongo, create_indexes, disconnect_mongo, get_collection, get_db
+    from backend.db.postgres import (
+        connect_postgres,
+        create_tables,
+        disconnect_postgres,
+        get_pool,
+        insert_assessment_event,
+        insert_calibration_history,
+        insert_grill_performance,
+    )
+    from backend.db.redis_client import (
+        cache_get,
+        cache_set,
+        connect_redis,
+        disconnect_redis,
+        get_redis,
+        rate_limit_check,
+        session_set,
+    )  # noqa: session_get intentionally not imported
+    from backend.haystack_client import haystack_client
+    from backend.knowledge_graph import KNOWLEDGE_GRAPH, get_all_nodes, get_node
+    from backend.models import (
+        APIResponse,
+        AssessRequest,
+        ExplainRequest,
+        ExplainResolveRequest,
+        GrillCompleteRequest,
+        GrillRequest,
+        GrillStartRequest,
+        InitSessionRequest,
+        MentorRequest,
+        QuestionRequest,
+        TextSpeakRequest,
+        err_response,
+        ok_response,
+    )
+    from backend.prompts import (
+        GURU_SYSTEM_PROMPT,
+        GURU_USER_TEMPLATE,
+        MISCONCEPTION_SYSTEM_PROMPT,
+        MISCONCEPTION_USER_TEMPLATE,
+        QUESTION_SYSTEM_PROMPT,
+        QUESTION_USER_TEMPLATE,
+        TIMESTAMP_USER_TEMPLATE,
+    )
+    from backend.youtube_client import fetch_youtube_resources
+except ModuleNotFoundError:
+    from adaptive_logic import (
+        calculate_mastery,
+        calculate_retention,
+        compute_calibration_score,
+        compute_graph_state,
+        compute_metacognition,
+        get_calibration_rank,
+        update_fsrs,
+    )
+    from db.mongo import connect_mongo, create_indexes, disconnect_mongo, get_collection, get_db
+    from db.postgres import (
+        connect_postgres,
+        create_tables,
+        disconnect_postgres,
+        get_pool,
+        insert_assessment_event,
+        insert_calibration_history,
+        insert_grill_performance,
+    )
+    from db.redis_client import (
+        cache_get,
+        cache_set,
+        connect_redis,
+        disconnect_redis,
+        get_redis,
+        rate_limit_check,
+        session_set,
+    )  # noqa: session_get intentionally not imported
+    from haystack_client import haystack_client
+    from knowledge_graph import KNOWLEDGE_GRAPH, get_all_nodes, get_node
+    from models import (
+        APIResponse,
+        AssessRequest,
+        ExplainRequest,
+        ExplainResolveRequest,
+        GrillCompleteRequest,
+        GrillRequest,
+        GrillStartRequest,
+        InitSessionRequest,
+        MentorRequest,
+        QuestionRequest,
+        TextSpeakRequest,
+        err_response,
+        ok_response,
+    )
+    from prompts import (
+        GURU_SYSTEM_PROMPT,
+        GURU_USER_TEMPLATE,
+        MISCONCEPTION_SYSTEM_PROMPT,
+        MISCONCEPTION_USER_TEMPLATE,
+        QUESTION_SYSTEM_PROMPT,
+        QUESTION_USER_TEMPLATE,
+        TIMESTAMP_USER_TEMPLATE,
+    )
+    from youtube_client import fetch_youtube_resources
+
+logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO)
+
+client = AsyncOpenAI()
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
+    """Connect all databases on startup and close them on shutdown."""
+    await connect_mongo()
+    await create_indexes()
+    await connect_redis()
+    await connect_postgres()
+    await create_tables()
+    logger.info("All databases connected and initialized")
+    yield
+    await disconnect_mongo()
+    await disconnect_redis()
+    await disconnect_postgres()
+    logger.info("All databases disconnected")
+
+
+app = FastAPI(title="LearnIQ Backend", version="1.0.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+BLOOM_LABELS: dict[int, str] = {
+    1: "Remember",
+    2: "Understand",
+    3: "Apply",
+    4: "Analyze",
+    5: "Evaluate",
+    6: "Create",
+}
+
+ACTUAL_SCORE_MAP: dict[str, int] = {
+    "mastered": 5,
+    "review_needed": 3,
+    "misconception": 1,
+    "beginner": 2,
+}
+
+
+def _now_utc() -> datetime:
+    """Return timezone-aware UTC datetime."""
+    return datetime.now(timezone.utc)
+
+
+def _safe_json_loads(raw: str) -> dict[str, Any] | list[Any]:
+    """Parse JSON with lightweight stripping of markdown fences."""
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        text = text.replace("json\n", "", 1).replace("JSON\n", "", 1).strip()
+    return json.loads(text)
+
+
+def _serialize_document(value: Any) -> Any:
+    """Recursively convert Mongo ObjectId and datetimes into JSON-safe values."""
+    if isinstance(value, ObjectId):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).isoformat()
+    if isinstance(value, list):
+        return [_serialize_document(item) for item in value]
+    if isinstance(value, dict):
+        return {k: _serialize_document(v) for k, v in value.items()}
+    return value
+
+
+def _normalize_profile(profile: dict[str, Any]) -> dict[str, Any]:
+    """Normalize incoming profile payload into backend canonical shape."""
+    weak_from_snake = profile.get("weak_areas")
+    weak_from_camel = profile.get("weakAreas")
+    weak_raw = weak_from_snake if weak_from_snake is not None else weak_from_camel
+    weak_areas: list[str]
+    if isinstance(weak_raw, list):
+        weak_areas = [str(item).strip() for item in weak_raw if str(item).strip()]
+    elif isinstance(weak_raw, str) and weak_raw.strip():
+        weak_areas = [weak_raw.strip()]
+    else:
+        weak_areas = []
+
+    level_raw = profile.get("self_rated_level", profile.get("selfRatedLevel", 1))
+    try:
+        self_rated_level = int(level_raw)
+    except (TypeError, ValueError):
+        self_rated_level = 1
+    self_rated_level = max(1, min(5, self_rated_level))
+
+    return {
+        "domain": str(profile.get("domain", "")).strip(),
+        "goal": str(profile.get("goal", "")).strip(),
+        "weak_areas": weak_areas,
+        "interest": str(profile.get("interest", "")).strip(),
+        "deadline": str(profile.get("deadline", "")).strip(),
+        "self_rated_level": self_rated_level,
+    }
+
+
+def _question_fallback(node: dict[str, Any]) -> dict[str, Any]:
+    """Create a normalized fallback question payload from node metadata."""
+    fallback = node["fallback"]
+    bloom_level = int(node["bloom_level"])
+    return {
+        "question": fallback["question"],
+        "options": fallback["options"],
+        "correct": fallback["answer"],
+        "answer": fallback["answer"],
+        "bloom_level": bloom_level,
+        "bloom_label": BLOOM_LABELS.get(bloom_level, "Remember"),
+        "explanation": fallback["explanation"],
+    }
+
+
+def _confidence_context(confidence: int) -> str:
+    """Build confidence-context string for misconception prompt."""
+    if confidence >= 4:
+        return f"The student was very confident (rated {confidence}/5) - this indicates a deep misconception."
+    return f"The student was unsure (rated {confidence}/5) - this is a knowledge gap, not a fixed wrong belief."
+
+
+def _parse_guru_output(raw_text: str) -> tuple[str, str]:
+    """Extract Guru reply body and verdict token (PASSED/RETRY/FAILED)."""
+    lines = [line.strip() for line in raw_text.strip().splitlines() if line.strip()]
+    if not lines:
+        return ("Please restate your reasoning with one precise technical claim.", "RETRY")
+
+    token = lines[-1].upper()
+    if token in {"PASSED", "RETRY", "FAILED"}:
+        reply = "\n".join(lines[:-1]).strip()
+        if not reply:
+            reply = "Clarify your reasoning in one concise technical statement."
+        return (reply, token)
+
+    return (raw_text.strip(), "RETRY")
+
+
+def _validate_question_payload(payload: dict[str, Any]) -> bool:
+    """Validate generated question JSON fields."""
+    question = payload.get("question")
+    options = payload.get("options")
+    correct = payload.get("correct")
+    explanation = payload.get("explanation")
+    bloom_level = payload.get("bloom_level")
+    bloom_label = payload.get("bloom_label")
+    if not isinstance(question, str) or not question.strip():
+        return False
+    if not isinstance(options, list) or len(options) != 4:
+        return False
+    if not all(isinstance(opt, str) and opt.strip() for opt in options):
+        return False
+    if not isinstance(correct, str) or correct not in options:
+        return False
+    if not isinstance(explanation, str) or not explanation.strip():
+        return False
+    if not isinstance(bloom_level, int) or bloom_level < 1 or bloom_level > 6:
+        return False
+    if not isinstance(bloom_label, str) or not bloom_label.strip():
+        return False
+    return True
+
+
+async def _load_user_state(session_id: str) -> dict[str, Any] | None:
+    """Load and serialize full user state from MongoDB."""
+    users = get_collection("users")
+    misconceptions = get_collection("misconception_log")
+    fsrs_states = get_collection("fsrs_states")
+
+    user_doc = await users.find_one({"session_id": session_id})
+    if user_doc is None:
+        return None
+
+    unresolved_cursor = misconceptions.find({"session_id": session_id, "resolved": False})
+    fsrs_cursor = fsrs_states.find({"session_id": session_id})
+    unresolved = await unresolved_cursor.to_list(length=500)
+    fsrs = await fsrs_cursor.to_list(length=500)
+
+    return {
+        "user": _serialize_document(user_doc),
+        "unresolved_misconceptions": _serialize_document(unresolved),
+        "fsrs_states": _serialize_document(fsrs),
+    }
+
+
+# Startup/shutdown logic handled via lifespan context manager above.
+
+
+@app.get("/api/health", response_model=APIResponse)
+async def health() -> dict[str, Any]:
+    """Return service health including MongoDB, Redis, and PostgreSQL connectivity."""
+    try:
+        mongo_ok = False
+        redis_ok = False
+        postgres_ok = False
+
+        try:
+            await get_db().command("ping")
+            mongo_ok = True
+        except Exception as e:
+            logger.error("MongoDB health check failed: %s", e, exc_info=True)
+
+        try:
+            await get_redis().ping()
+            redis_ok = True
+        except Exception as e:
+            logger.error("Redis health check failed: %s", e, exc_info=True)
+
+        try:
+            pool = get_pool()
+            async with pool.acquire() as conn:
+                await conn.fetchval("SELECT 1")
+            postgres_ok = True
+        except Exception as e:
+            logger.error("PostgreSQL health check failed: %s", e, exc_info=True)
+
+        return ok_response(
+            {
+                "mongo": mongo_ok,
+                "redis": redis_ok,
+                "postgres": postgres_ok,
+                "all_ok": mongo_ok and redis_ok and postgres_ok,
+                "checked_at": _now_utc().isoformat(),
+            }
+        )
+    except Exception as e:
+        logger.error("Health route failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.get("/api/graph", response_model=APIResponse)
+async def graph() -> dict[str, Any]:
+    """Return all knowledge graph nodes."""
+    try:
+        return ok_response({"nodes": get_all_nodes()})
+    except Exception as e:
+        logger.error("Graph route failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/session/init", response_model=APIResponse)
+async def init_session(request: InitSessionRequest) -> dict[str, Any]:
+    """Create a new user session and initialize persisted profile/state."""
+    try:
+        users = get_collection("users")
+        session_id = str(uuid.uuid4())
+        now = _now_utc()
+        profile = _normalize_profile(request.profile)
+        graph_state = compute_graph_state({}, KNOWLEDGE_GRAPH)
+
+        user_doc: dict[str, Any] = {
+            "session_id": session_id,
+            "created_at": now,
+            "updated_at": now,
+            "profile": profile,
+            "mastery_map": {},
+            "confidence_map": {},
+            "graph_state": graph_state,
+            "metacognition": [],
+            "calibration_score": 0,
+            "calibration_rank": get_calibration_rank(0),
+            "nodes_completed": [],
+            "misconceptions_fixed": 0,
+            "grill_max_streak": 0,
+            "total_sessions": 1,
+        }
+        await users.insert_one(user_doc)
+
+        await session_set(
+            session_id,
+            {
+                "screen": "onboarding",
+                "active_node": None,
+                "grill_round": 0,
+                "updated_at": now.isoformat(),
+            },
+        )
+
+        user_state = await _load_user_state(session_id)
+        return ok_response({"session_id": session_id, **(user_state or {})})
+    except Exception as e:
+        logger.error("Session init failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/assess", response_model=APIResponse)
+async def assess(request: AssessRequest) -> dict[str, Any]:
+    """Score diagnostic answers and persist mastery, calibration, and analytics."""
+    try:
+        users = get_collection("users")
+        user_doc = await users.find_one({"session_id": request.session_id})
+        if user_doc is None:
+            return err_response("Session not found.")
+
+        mastery_map: dict[str, str] = dict(user_doc.get("mastery_map", {}))
+        confidence_map: dict[str, int] = dict(user_doc.get("confidence_map", {}))
+
+        for answer in request.answers:
+            node = get_node(answer.node_id)
+            mastery = calculate_mastery(answer.is_correct, answer.confidence)
+            mastery_map[answer.node_id] = mastery
+            confidence_map[answer.node_id] = answer.confidence
+            await insert_assessment_event(
+                session_id=request.session_id,
+                node_id=answer.node_id,
+                node_title=node["title"],
+                is_correct=answer.is_correct,
+                predicted_confidence=answer.confidence,
+                mastery_state=mastery,
+                actual_score=ACTUAL_SCORE_MAP[mastery],
+            )
+
+        graph_state = compute_graph_state(mastery_map, KNOWLEDGE_GRAPH)
+        metacognition = compute_metacognition(mastery_map, confidence_map, KNOWLEDGE_GRAPH)
+        calibration_score = compute_calibration_score(metacognition)
+        calibration_rank = get_calibration_rank(calibration_score)
+
+        mastered_nodes = sorted([node_id for node_id, state in mastery_map.items() if state == "mastered"])
+        await users.update_one(
+            {"session_id": request.session_id},
+            {
+                "$set": {
+                    "mastery_map": mastery_map,
+                    "confidence_map": confidence_map,
+                    "graph_state": graph_state,
+                    "metacognition": metacognition,
+                    "calibration_score": calibration_score,
+                    "calibration_rank": calibration_rank,
+                    "nodes_completed": mastered_nodes,
+                    "updated_at": _now_utc(),
+                }
+            },
+        )
+
+        await insert_calibration_history(
+            session_id=request.session_id,
+            calibration_score=calibration_score,
+            calibration_rank=calibration_rank,
+            nodes_assessed=len(metacognition),
+        )
+
+        user_state = await _load_user_state(request.session_id)
+        if user_state is None:
+            return err_response("Failed to load updated user state.")
+        return ok_response(user_state)
+    except Exception as e:
+        logger.error("Assess failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/question", response_model=APIResponse)
+async def question(request: QuestionRequest) -> dict[str, Any]:
+    """Generate and cache a question for the requested node and Bloom level."""
+    try:
+        node = get_node(request.node_id)
+        cache_input = f"{request.node_id}{request.bloom_level}{request.student_interest}"
+        cache_key = f"llm:question:{hashlib.md5(cache_input.encode('utf-8')).hexdigest()}"
+
+        cached = await cache_get(cache_key)
+        if cached is not None:
+            return ok_response(cached)
+
+        prompt = QUESTION_USER_TEMPLATE.format(
+            node_title=node["title"],
+            bloom_level=request.bloom_level,
+            bloom_label=BLOOM_LABELS.get(request.bloom_level, "Remember"),
+            student_interest=request.student_interest,
+        )
+
+        try:
+            async with asyncio.timeout(8.0):
+                completion = await client.chat.completions.create(
+                    model="gpt-4o",
+                    temperature=0.4,
+                    messages=[
+                        {"role": "system", "content": QUESTION_SYSTEM_PROMPT},
+                        {"role": "user", "content": prompt},
+                    ],
+                )
+            raw = completion.choices[0].message.content if completion.choices else ""
+            parsed = _safe_json_loads(raw or "")
+            if not isinstance(parsed, dict) or not _validate_question_payload(parsed):
+                raise ValueError("Invalid question schema from model")
+
+            parsed["answer"] = parsed["correct"]
+            await cache_set(cache_key, parsed, 86400)
+            return ok_response(parsed)
+        except Exception as e:
+            logger.error("Question generation fallback for %s: %s", request.node_id, e, exc_info=True)
+            return ok_response(_question_fallback(node))
+    except Exception as e:
+        logger.error("Question route failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/grill/start", response_model=APIResponse)
+async def grill_start(request: GrillStartRequest) -> dict[str, Any]:
+    """Initialize a grill session document for a node."""
+    try:
+        sessions = get_collection("grill_sessions")
+        node = get_node(request.node_id)
+        now = _now_utc()
+        doc = {
+            "session_id": request.session_id,
+            "node_id": request.node_id,
+            "node_title": node["title"],
+            "started_at": now,
+            "completed_at": None,
+            "rounds": [],
+            "final_verdict": None,
+            "grill_score": 0,
+            "streak_achieved": 0,
+        }
+        result = await sessions.insert_one(doc)
+        await session_set(
+            request.session_id,
+            {
+                "screen": "grill",
+                "active_node": request.node_id,
+                "grill_round": 1,
+                "updated_at": now.isoformat(),
+            },
+        )
+        return ok_response({"grill_session_id": str(result.inserted_id), "node_title": node["title"]})
+    except Exception as e:
+        logger.error("Grill start failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/grill", response_model=APIResponse)
+async def grill(request: GrillRequest) -> dict[str, Any]:
+    """Evaluate student answer with Guru and append round data to grill session."""
+    try:
+        allowed = await rate_limit_check(
+            session_id=request.session_id,
+            action="grill",
+            max_requests=10,
+            window_seconds=60,
+        )
+        if not allowed:
+            return err_response("Rate limit exceeded for Grill Me. Please wait a moment and retry.")
+
+        sessions = get_collection("grill_sessions")
+        session_doc = await sessions.find_one(
+            {"session_id": request.session_id, "node_id": request.node_id},
+            sort=[("started_at", -1)],
+        )
+        if session_doc is None:
+            inserted = await sessions.insert_one(
+                {
+                    "session_id": request.session_id,
+                    "node_id": request.node_id,
+                    "node_title": request.node_title,
+                    "started_at": _now_utc(),
+                    "completed_at": None,
+                    "rounds": [],
+                    "final_verdict": None,
+                    "grill_score": 0,
+                    "streak_achieved": 0,
+                }
+            )
+            session_doc = {"_id": inserted.inserted_id}
+
+        prompt = GURU_USER_TEMPLATE.format(
+            node_title=request.node_title,
+            round_num=request.round_num,
+            user_answer=request.user_answer,
+            previous_context=request.previous_context,
+        )
+
+        try:
+            async with asyncio.timeout(8.0):
+                completion = await client.chat.completions.create(
+                    model="gpt-4o",
+                    temperature=0.3,
+                    messages=[
+                        {"role": "system", "content": GURU_SYSTEM_PROMPT},
+                        {"role": "user", "content": prompt},
+                    ],
+                )
+            raw = completion.choices[0].message.content if completion.choices else ""
+            guru_reply, verdict = _parse_guru_output(raw or "")
+        except Exception as e:
+            logger.error("Guru timeout/failure for %s: %s", request.node_id, e, exc_info=True)
+            guru_reply = (
+                "You are close. State the core principle in one precise sentence and connect it to this concept."
+            )
+            verdict = "PASSED"
+
+        round_doc = {
+            "round_num": request.round_num,
+            "question": request.previous_context[:500],
+            "user_answer": request.user_answer,
+            "confidence": request.confidence,
+            "guru_reply": guru_reply,
+            "verdict": verdict,
+            "misconception_detected": None if verdict != "FAILED" else "detected",
+            "created_at": _now_utc(),
+        }
+        await sessions.update_one({"_id": session_doc["_id"]}, {"$push": {"rounds": round_doc}})
+
+        await session_set(
+            request.session_id,
+            {
+                "screen": "grill",
+                "active_node": request.node_id,
+                "grill_round": request.round_num,
+                "updated_at": _now_utc().isoformat(),
+            },
+        )
+
+        return ok_response(
+            {
+                "guru_reply": guru_reply,
+                "passed": verdict == "PASSED",
+                "retry": verdict == "RETRY",
+                "failed": verdict == "FAILED",
+            }
+        )
+    except Exception as e:
+        logger.error("Grill route failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/grill/complete", response_model=APIResponse)
+async def grill_complete(request: GrillCompleteRequest) -> dict[str, Any]:
+    """Finalize grill session, update mastery/FSRS, and persist analytics."""
+    try:
+        sessions = get_collection("grill_sessions")
+        users = get_collection("users")
+        fsrs_states = get_collection("fsrs_states")
+        now = _now_utc()
+
+        try:
+            grill_oid = ObjectId(request.grill_session_id)
+        except Exception:
+            return err_response("Invalid grill_session_id.")
+
+        await sessions.update_one(
+            {"_id": grill_oid, "session_id": request.session_id},
+            {
+                "$set": {
+                    "completed_at": now,
+                    "final_verdict": request.final_verdict,
+                    "grill_score": request.grill_score,
+                    "streak_achieved": request.streak_achieved,
+                }
+            },
+        )
+
+        session_doc = await sessions.find_one({"_id": grill_oid, "session_id": request.session_id})
+        if session_doc is None:
+            return err_response("Grill session not found.")
+
+        user_doc = await users.find_one({"session_id": request.session_id})
+        if user_doc is None:
+            return err_response("Session not found.")
+
+        mastery_map: dict[str, str] = dict(user_doc.get("mastery_map", {}))
+        confidence_map: dict[str, int] = dict(user_doc.get("confidence_map", {}))
+        nodes_completed: list[str] = list(user_doc.get("nodes_completed", []))
+        max_streak = int(user_doc.get("grill_max_streak", 0))
+        metacognition_existing = list(user_doc.get("metacognition", []))
+
+        rounds = session_doc.get("rounds", [])
+        last_confidence = None
+        if isinstance(rounds, list) and rounds:
+            tail = rounds[-1]
+            if isinstance(tail, dict) and isinstance(tail.get("confidence"), int):
+                last_confidence = int(tail["confidence"])
+
+        final_verdict = request.final_verdict.lower()
+        if final_verdict == "passed":
+            mastery_map[request.node_id] = "mastered"
+            if request.node_id not in nodes_completed:
+                nodes_completed.append(request.node_id)
+        elif final_verdict == "partial" and request.node_id not in mastery_map:
+            mastery_map[request.node_id] = "review_needed"
+        elif final_verdict == "failed" and request.node_id not in mastery_map:
+            mastery_map[request.node_id] = "beginner"
+
+        if isinstance(last_confidence, int):
+            confidence_map[request.node_id] = last_confidence
+
+        graph_state = compute_graph_state(mastery_map, KNOWLEDGE_GRAPH)
+        metacognition = compute_metacognition(mastery_map, confidence_map, KNOWLEDGE_GRAPH)
+        if not metacognition:
+            metacognition = metacognition_existing
+        calibration_score = compute_calibration_score(metacognition)
+        calibration_rank = get_calibration_rank(calibration_score)
+
+        await users.update_one(
+            {"session_id": request.session_id},
+            {
+                "$set": {
+                    "mastery_map": mastery_map,
+                    "confidence_map": confidence_map,
+                    "graph_state": graph_state,
+                    "metacognition": metacognition,
+                    "calibration_score": calibration_score,
+                    "calibration_rank": calibration_rank,
+                    "nodes_completed": sorted(set(nodes_completed)),
+                    "grill_max_streak": max(max_streak, request.streak_achieved),
+                    "updated_at": now,
+                }
+            },
+        )
+
+        node_title = get_node(request.node_id)["title"]
+        await insert_grill_performance(
+            session_id=request.session_id,
+            node_id=request.node_id,
+            node_title=node_title,
+            grill_score=request.grill_score,
+            streak_achieved=request.streak_achieved,
+            misconception_detected=request.misconception_detected,
+            rounds_taken=request.rounds_taken,
+            final_verdict=request.final_verdict,
+        )
+
+        existing_fsrs = await fsrs_states.find_one({"session_id": request.session_id, "node_id": request.node_id})
+        stability = float(existing_fsrs.get("stability", 2.5)) if existing_fsrs else 2.5
+        difficulty = float(existing_fsrs.get("difficulty", 3.0)) if existing_fsrs else 3.0
+        repetitions = int(existing_fsrs.get("repetitions", 0)) if existing_fsrs else 0
+
+        if final_verdict == "passed":
+            grade = 4 if request.rounds_taken <= 1 else 3
+        elif final_verdict == "partial":
+            grade = 2
+        else:
+            grade = 1
+
+        new_stability, interval_days = update_fsrs(stability, difficulty, grade)
+        if grade == 4:
+            new_difficulty = max(0.0, round(difficulty - 0.2, 3))
+        elif grade == 1:
+            new_difficulty = min(5.0, round(difficulty + 0.2, 3))
+        else:
+            new_difficulty = difficulty
+
+        next_review_at = now + timedelta(days=interval_days)
+        retention_percent = calculate_retention(new_stability, 0.0)
+
+        await fsrs_states.update_one(
+            {"session_id": request.session_id, "node_id": request.node_id},
+            {
+                "$set": {
+                    "stability": new_stability,
+                    "difficulty": new_difficulty,
+                    "last_reviewed_at": now,
+                    "next_review_at": next_review_at,
+                    "interval_days": interval_days,
+                    "repetitions": repetitions + 1,
+                    "retention_percent": retention_percent,
+                    "updated_at": now,
+                }
+            },
+            upsert=True,
+        )
+
+        user_state = await _load_user_state(request.session_id)
+        if user_state is None:
+            return err_response("Failed to load updated user state.")
+        return ok_response(
+            {
+                **user_state,
+                "next_review_at": next_review_at.isoformat(),
+                "retention_percent": retention_percent,
+            }
+        )
+    except Exception as e:
+        logger.error("Grill complete failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/grill/voice", response_model=APIResponse)
+async def grill_voice(audio: UploadFile = File(...)) -> dict[str, Any]:
+    """Transcribe recorded audio using Whisper."""
+    try:
+        blob = await audio.read()
+        if not blob:
+            return err_response("Audio upload was empty.")
+
+        file_tuple = (audio.filename or "recording.webm", blob, audio.content_type or "audio/webm")
+        try:
+            async with asyncio.timeout(15.0):
+                result = await client.audio.transcriptions.create(model="whisper-1", file=file_tuple)
+        except Exception as e:
+            logger.error("Whisper transcription failed: %s", e, exc_info=True)
+            return err_response("Could not transcribe audio. Please type your answer instead.")
+
+        transcript = getattr(result, "text", "")
+        if not isinstance(transcript, str) or not transcript.strip():
+            return err_response("Could not transcribe audio. Please type your answer instead.")
+        return ok_response({"transcript": transcript.strip()})
+    except Exception as e:
+        logger.error("Grill voice route failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/grill/speak", response_model=None)
+async def grill_speak(request: TextSpeakRequest) -> StreamingResponse | JSONResponse:
+    """Generate Guru TTS audio with OpenAI and stream MP3 bytes."""
+    try:
+        text = request.text.strip()[:500]
+        if not text:
+            return JSONResponse(status_code=400, content=err_response("Text cannot be empty."))
+
+        try:
+            async with asyncio.timeout(15.0):
+                speech = await client.audio.speech.create(
+                    model="tts-1",
+                    voice="alloy",
+                    input=text,
+                )
+            return StreamingResponse(speech.iter_bytes(), media_type="audio/mpeg")
+        except Exception as e:
+            logger.error("TTS generation failed: %s", e, exc_info=True)
+            return JSONResponse(status_code=503, content=err_response("Voice unavailable."))
+    except Exception as e:
+        logger.error("Grill speak route failed: %s", e, exc_info=True)
+        return JSONResponse(status_code=503, content=err_response(str(e)))
+
+
+@app.post("/api/explain", response_model=APIResponse)
+async def explain(request: ExplainRequest) -> dict[str, Any]:
+    """Classify misconception for a wrong answer, cache, and persist in MongoDB."""
+    try:
+        node = get_node(request.node_id)
+        answer_head = request.student_answer[:50]
+        cache_input = f"{request.node_id}{answer_head}"
+        cache_key = f"llm:explain:{hashlib.md5(cache_input.encode('utf-8')).hexdigest()}"
+        cached = await cache_get(cache_key)
+        if cached is not None:
+            return ok_response(cached)
+
+        misconceptions = node.get("misconceptions", [])
+        confidence_context = _confidence_context(request.confidence)
+        user_prompt = MISCONCEPTION_USER_TEMPLATE.format(
+            node_title=request.node_title,
+            student_answer=request.student_answer,
+            correct_answer=request.correct_answer,
+            confidence=request.confidence,
+            confidence_context=confidence_context,
+            misconceptions_json=json.dumps(misconceptions),
+        )
+
+        try:
+            async with asyncio.timeout(8.0):
+                completion = await client.chat.completions.create(
+                    model="gpt-4o",
+                    temperature=0.2,
+                    messages=[
+                        {"role": "system", "content": MISCONCEPTION_SYSTEM_PROMPT},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                )
+            raw = completion.choices[0].message.content if completion.choices else ""
+            parsed = _safe_json_loads(raw or "")
+            if not isinstance(parsed, dict):
+                raise ValueError("Misconception model output is not a JSON object.")
+
+            required = ["misconception_name", "what_went_wrong", "correction", "analogy", "simpler_question"]
+            for key in required:
+                if not isinstance(parsed.get(key), str) or not str(parsed[key]).strip():
+                    raise ValueError(f"Missing or invalid field: {key}")
+
+            payload = {
+                "misconception_name": parsed["misconception_name"].strip(),
+                "what_went_wrong": parsed["what_went_wrong"].strip(),
+                "correction": parsed["correction"].strip(),
+                "analogy": parsed["analogy"].strip(),
+                "simpler_question": parsed["simpler_question"].strip(),
+            }
+
+            log_doc = {
+                "session_id": request.session_id,
+                "node_id": request.node_id,
+                "node_title": request.node_title,
+                "misconception_name": payload["misconception_name"],
+                "what_went_wrong": payload["what_went_wrong"],
+                "correction": payload["correction"],
+                "analogy": payload["analogy"],
+                "confidence_at_time": request.confidence,
+                "resolved": False,
+                "detected_at": _now_utc(),
+                "resolved_at": None,
+            }
+            result = await get_collection("misconception_log").insert_one(log_doc)
+            payload["misconception_id"] = str(result.inserted_id)
+            await cache_set(cache_key, payload, 43200)
+            return ok_response(payload)
+        except Exception as e:
+            logger.error("Explain fallback for %s: %s", request.node_id, e, exc_info=True)
+            fallback_source = misconceptions[0] if misconceptions else {
+                "name": "Core Concept Confusion",
+                "explanation": "The answer shows a mismatch between confidence and conceptual grounding.",
+                "micro_lesson": "Rebuild from first principles with one simpler step.",
+            }
+            fallback = {
+                "misconception_name": str(fallback_source.get("name", "Core Concept Confusion")),
+                "what_went_wrong": str(fallback_source.get("explanation", "Incorrect reasoning path detected.")),
+                "correction": "Focus on the core definition first, then apply it to this specific scenario.",
+                "analogy": str(fallback_source.get("micro_lesson", "Use a smaller, concrete example first.")),
+                "simpler_question": node["fallback"]["question"],
+            }
+            return ok_response(fallback)
+    except Exception as e:
+        logger.error("Explain route failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/explain/resolve", response_model=APIResponse)
+async def explain_resolve(request: ExplainResolveRequest) -> dict[str, Any]:
+    """Mark misconception as resolved and increment user correction counter."""
+    try:
+        misconceptions = get_collection("misconception_log")
+        users = get_collection("users")
+        try:
+            misconception_oid = ObjectId(request.misconception_id)
+        except Exception:
+            return err_response("Invalid misconception_id.")
+
+        result = await misconceptions.update_one(
+            {"_id": misconception_oid, "session_id": request.session_id},
+            {"$set": {"resolved": True, "resolved_at": _now_utc()}},
+        )
+        if result.matched_count == 0:
+            return err_response("Misconception record not found.")
+
+        if result.modified_count > 0:
+            await users.update_one(
+                {"session_id": request.session_id},
+                {"$inc": {"misconceptions_fixed": 1}, "$set": {"updated_at": _now_utc()}},
+            )
+
+        return ok_response({"resolved": True})
+    except Exception as e:
+        logger.error("Explain resolve failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.get("/api/resources/{node_id}", response_model=APIResponse)
+async def resources(node_id: str) -> dict[str, Any]:
+    """Fetch or return cached YouTube resources for a knowledge node."""
+    try:
+        node = get_node(node_id)
+        cache_collection = get_collection("youtube_cache")
+        now = _now_utc()
+        cached = await cache_collection.find_one({"node_id": node_id, "expires_at": {"$gt": now}})
+        if cached is not None:
+            return ok_response({"resources": cached.get("resources", []), "cached": True})
+
+        fetched = await fetch_youtube_resources(
+            concept_title=node["title"],
+            node_id=node_id,
+            openai_client=client,
+            timestamp_prompt_template=TIMESTAMP_USER_TEMPLATE,
+        )
+        await cache_collection.update_one(
+            {"node_id": node_id},
+            {
+                "$set": {
+                    "node_id": node_id,
+                    "resources": fetched,
+                    "cached_at": now,
+                    "expires_at": now + timedelta(days=7),
+                }
+            },
+            upsert=True,
+        )
+        return ok_response({"resources": fetched, "cached": False})
+    except Exception as e:
+        logger.error("Resources route failed for %s: %s", node_id, e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.get("/api/user/{session_id}", response_model=APIResponse)
+async def user(session_id: str) -> dict[str, Any]:
+    """Load complete user state including unresolved misconceptions and FSRS states."""
+    try:
+        state = await _load_user_state(session_id)
+        if state is None:
+            return err_response("Session not found.")
+        return ok_response(state)
+    except Exception as e:
+        logger.error("User route failed for %s: %s", session_id, e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/mentor", response_model=APIResponse)
+async def mentor(request: MentorRequest) -> dict[str, Any]:
+    """Run mentor RAG chat query through Haystack Cloud pipeline."""
+    try:
+        if not haystack_client.configured:
+            return err_response("Mentor is not configured. Set Haystack environment variables first.")
+
+        result = await haystack_client.chat(request.question, history=[])
+        if isinstance(result, dict) and result.get("error"):
+            return err_response(str(result["error"]))
+        return ok_response(result)
+    except Exception as e:
+        logger.error("Mentor route failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/mentor/upload", response_model=APIResponse)
+async def mentor_upload(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Upload a PDF note file to Haystack workspace for indexing."""
+    try:
+        if not haystack_client.configured:
+            return err_response("Mentor is not configured. Set Haystack environment variables first.")
+
+        content = await file.read()
+        filename = file.filename or "notes.pdf"
+        result = await haystack_client.index_pdf(content, filename)
+        if isinstance(result, dict) and result.get("error"):
+            return err_response(str(result["error"]))
+        return ok_response(result)
+    except Exception as e:
+        logger.error("Mentor upload route failed: %s", e, exc_info=True)
+        return err_response(str(e))

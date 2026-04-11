@@ -1,0 +1,484 @@
+"use client";
+
+import { ArrowLeft, CheckCircle2, Flame, Mic, MicOff, Send, Volume2, X, Zap } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import {
+  completeGrillSession,
+  getQuestion,
+  speakText,
+  startGrillSession,
+  submitGrillAnswer,
+  transcribeVoice,
+} from "../lib/api";
+import MisconceptionBanner from "./MisconceptionBanner";
+import { getNode } from "../lib/knowledge-graph";
+import { useLearnIQStore } from "../lib/store";
+import { useShallow } from "zustand/react/shallow";
+
+interface GrillMeProps {
+  nodeId: string;
+  onClose: () => void;
+}
+
+type GrillPhase = "confidence" | "question" | "answering" | "evaluating" | "result";
+
+const CONFIDENCE_EMOJIS = [
+  { value: 1, emoji: "😰", label: "Guessing" },
+  { value: 2, emoji: "🤔", label: "Unsure" },
+  { value: 3, emoji: "😐", label: "Okay" },
+  { value: 4, emoji: "😊", label: "Confident" },
+  { value: 5, emoji: "🧠", label: "Certain" },
+];
+
+const MAX_ROUNDS = 3;
+
+const CONFETTI_COLORS = ["#8b5cf6", "#6366f1", "#22d3ee", "#10b981", "#f59e0b", "#ec4899", "#f43f5e", "#3b82f6"];
+
+export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
+  const {
+    sessionId,
+    studentProfile,
+    activeGrillSessionId,
+    completeGrill,
+    grillStreak,
+  } = useLearnIQStore(
+    useShallow((state) => ({
+      sessionId: state.sessionId,
+      studentProfile: state.studentProfile,
+      activeGrillSessionId: state.activeGrillSessionId,
+      completeGrill: state.completeGrill,
+      grillStreak: state.grillStreak,
+    })),
+  );
+
+  const [round, setRound] = useState<number>(1);
+  const [questionText, setQuestionText] = useState<string>("");
+  const [displayedQuestion, setDisplayedQuestion] = useState<string>("");
+  const [options, setOptions] = useState<string[]>([]);
+  const [correctAnswer, setCorrectAnswer] = useState<string>("");
+  const [explanation, setExplanation] = useState<string>("");
+  const [confidence, setConfidence] = useState<number>(0);
+  const [userAnswer, setUserAnswer] = useState<string>("");
+  const [phase, setPhase] = useState<GrillPhase>("confidence");
+  const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
+  const [guruFeedback, setGuruFeedback] = useState<string>("");
+  const [displayedFeedback, setDisplayedFeedback] = useState<string>("");
+  const [streak, setStreak] = useState<number>(grillStreak);
+  const [showConfetti, setShowConfetti] = useState<boolean>(false);
+  const [showMisconceptionBanner, setShowMisconceptionBanner] = useState<boolean>(false);
+  const [lastStudentAnswer, setLastStudentAnswer] = useState<string>("");
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [isPlayingAudio, setIsPlayingAudio] = useState<boolean>(false);
+  const [autoSubmitTimer, setAutoSubmitTimer] = useState<number | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const node = getNode(nodeId);
+  const nodeTitle = node?.title ?? nodeId;
+  const domain = studentProfile?.domain ?? "Machine Learning";
+
+  // ── Load question ──
+  const loadQuestion = useCallback(
+    async (roundNum: number) => {
+      setPhase("confidence");
+      setConfidence(0);
+      setUserAnswer("");
+      setGuruFeedback("");
+      setDisplayedFeedback("");
+      setIsCorrect(null);
+      setShowMisconceptionBanner(false);
+      try {
+        const resp = await getQuestion({ session_id: sessionId!, node_id: nodeId, bloom_level: 1, student_interest: domain });
+        setQuestionText(resp.question || "");
+        setOptions(resp.options || []);
+        setCorrectAnswer(resp.answer || "");
+        setExplanation(resp.explanation || "");
+      } catch {
+        if (node?.fallback) {
+          setQuestionText(node.fallback.question);
+          setOptions(node.fallback.options);
+          setCorrectAnswer(node.fallback.answer);
+          setExplanation(node.fallback.explanation);
+        }
+      }
+    },
+    [sessionId, nodeId, domain, node],
+  );
+
+  useEffect(() => {
+    void loadQuestion(1);
+  }, [loadQuestion]);
+
+  // ── Word-by-word question reveal ──
+  useEffect(() => {
+    if (phase !== "question" || !questionText) return;
+    const words = questionText.split(" ");
+    let idx = 0;
+    setDisplayedQuestion("");
+    const timer = setInterval(() => {
+      idx++;
+      setDisplayedQuestion(words.slice(0, idx).join(" "));
+      if (idx >= words.length) clearInterval(timer);
+    }, 55);
+    return () => clearInterval(timer);
+  }, [phase, questionText]);
+
+  // ── Guru feedback character stream ──
+  useEffect(() => {
+    if (!guruFeedback) return;
+    let idx = 0;
+    setDisplayedFeedback("");
+    const timer = setInterval(() => {
+      idx++;
+      setDisplayedFeedback(guruFeedback.slice(0, idx));
+      if (idx >= guruFeedback.length) clearInterval(timer);
+    }, 22);
+    return () => clearInterval(timer);
+  }, [guruFeedback]);
+
+  function handleConfidenceSelect(value: number) {
+    setConfidence(value);
+    setPhase("question");
+    setTimeout(() => setPhase("answering"), questionText.split(" ").length * 55 + 400);
+  }
+
+  // ── Submit answer ──
+  async function handleSubmit() {
+    if (!userAnswer.trim()) return;
+    setPhase("evaluating");
+    setLastStudentAnswer(userAnswer);
+
+    try {
+      const resp = await submitGrillAnswer({
+        session_id: sessionId!,
+        node_id: nodeId,
+        node_title: nodeTitle,
+        user_answer: userAnswer,
+        confidence,
+        round_num: round,
+        previous_context: "",
+      });
+
+      const passed = resp.passed === true;
+      setIsCorrect(passed);
+      setGuruFeedback(resp.guru_reply || "");
+      setPhase("result");
+
+      if (passed) {
+        setStreak((s) => s + 1);
+        setShowConfetti(true);
+
+        // Speak
+        try {
+          const audioBlob = await speakText(resp.guru_reply || "Well done!", sessionId!);
+          const url = URL.createObjectURL(audioBlob);
+          const audio = new Audio(url);
+          setIsPlayingAudio(true);
+          audio.onended = () => setIsPlayingAudio(false);
+          void audio.play();
+        } catch {
+          /* TTS optional */
+        }
+
+        setTimeout(async () => {
+          setShowConfetti(false);
+          await completeGrill({ nodeId, grillSessionId: activeGrillSessionId!, grillScore: 100, streakAchieved: streak + 1, misconceptionDetected: false, roundsTaken: round, finalVerdict: "passed" });
+          onClose();
+        }, 2500);
+      } else {
+        setStreak(0);
+        try {
+          const audioBlob = await speakText(resp.guru_reply || "Let's review this.", sessionId!);
+          const url = URL.createObjectURL(audioBlob);
+          const audio = new Audio(url);
+          setIsPlayingAudio(true);
+          audio.onended = () => setIsPlayingAudio(false);
+          void audio.play();
+        } catch {
+          /* */
+        }
+
+        if (round >= MAX_ROUNDS) {
+          setShowMisconceptionBanner(true);
+        }
+      }
+    } catch {
+      setPhase("answering");
+    }
+  }
+
+  // ── Voice recording ──
+  async function toggleRecording() {
+    if (isRecording) {
+      mediaRecorderRef.current?.stop();
+      setIsRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        try {
+          const formData = new FormData();
+          formData.append("audio", blob);
+          const { transcript } = await transcribeVoice(formData);
+          setUserAnswer(transcript);
+          // Auto-submit
+          const timer = window.setTimeout(() => {
+            void handleSubmit();
+          }, 1500);
+          setAutoSubmitTimer(timer);
+        } catch {
+          /* */
+        }
+      };
+      recorder.start();
+      mediaRecorderRef.current = recorder;
+      setIsRecording(true);
+    } catch {
+      /* mic not available */
+    }
+  }
+
+  function handleRetry() {
+    if (round >= MAX_ROUNDS) {
+      void completeGrill({ nodeId, grillSessionId: activeGrillSessionId!, grillScore: 0, streakAchieved: 0, misconceptionDetected: false, roundsTaken: round, finalVerdict: "failed" });
+      onClose();
+      return;
+    }
+    const nextRound = round + 1;
+    setRound(nextRound);
+    void loadQuestion(nextRound);
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-void/95 backdrop-blur-xl">
+      {/* ── Top Bar ── */}
+      <div className="flex items-center justify-between border-b border-white/[0.05] px-5 py-3">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.06] bg-white/[0.02] text-zinc-500 transition-colors hover:bg-white/[0.05] hover:text-zinc-300"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
+          <div>
+            <p className="text-sm font-semibold text-zinc-100">{nodeTitle}</p>
+            <p className="text-[11px] text-zinc-500">Round {round} of {MAX_ROUNDS}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          {/* Streak */}
+          <div className="flex items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.02] px-3 py-1">
+            <Flame className="h-3.5 w-3.5 text-amber-400" />
+            <span className="text-xs font-bold tabular-nums text-zinc-200">{streak}</span>
+          </div>
+          {/* Audio indicator */}
+          {isPlayingAudio && (
+            <div className="flex items-center gap-1">
+              {[0, 1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="wave-bar h-3 w-[3px] rounded-full bg-gradient-to-t from-violet-600 to-cyan-400"
+                  style={{ animationDelay: `${i * 120}ms` }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── Content ── */}
+      <div className="flex flex-1 flex-col items-center justify-center px-4">
+        <div className="w-full max-w-xl space-y-6">
+          {/* ── Phase: Confidence ── */}
+          {phase === "confidence" && (
+            <div className="animate-fade-in-up text-center">
+              <p className="mb-2 text-sm font-medium text-zinc-400">Before seeing the question...</p>
+              <h2 className="mb-8 text-xl font-bold text-zinc-100">
+                How confident are you about{" "}
+                <span className="gradient-text">{nodeTitle}</span>?
+              </h2>
+              <div className="flex justify-center gap-3">
+                {CONFIDENCE_EMOJIS.map((c) => (
+                  <button
+                    key={c.value}
+                    type="button"
+                    onClick={() => handleConfidenceSelect(c.value)}
+                    className="group flex flex-col items-center gap-2 rounded-2xl border border-white/[0.06] bg-white/[0.02] px-5 py-4 transition-all duration-200 hover:border-violet-500/30 hover:bg-violet-500/5 hover:shadow-glow-violet"
+                  >
+                    <span className="text-3xl transition-transform duration-200 group-hover:scale-110">{c.emoji}</span>
+                    <span className="text-[10px] font-medium text-zinc-500 group-hover:text-violet-300">{c.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ── Phase: Question reveal ── */}
+          {(phase === "question" || phase === "answering" || phase === "evaluating") && (
+            <div className="animate-fade-in space-y-5">
+              {/* Question card */}
+              <div className="glass-card p-6">
+                <div className="mb-3 flex items-center gap-2">
+                  <Zap className="h-4 w-4 text-violet-400" />
+                  <span className="text-xs font-semibold uppercase tracking-wider text-violet-400">Question</span>
+                </div>
+                <p className="text-base leading-relaxed text-zinc-200">
+                  {phase === "question" ? displayedQuestion : questionText}
+                  {phase === "question" && <span className="ml-0.5 inline-block h-5 w-0.5 bg-violet-400 animate-blink" />}
+                </p>
+              </div>
+
+              {/* Answer area */}
+              {(phase === "answering" || phase === "evaluating") && (
+                <div className="animate-fade-in-up space-y-3">
+                  <div className="relative">
+                    <textarea
+                      ref={textareaRef}
+                      value={userAnswer}
+                      onChange={(e) => setUserAnswer(e.target.value)}
+                      placeholder="Type your answer..."
+                      disabled={phase === "evaluating"}
+                      rows={3}
+                      className="input-premium w-full resize-none pr-24"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          void handleSubmit();
+                        }
+                      }}
+                    />
+                    <div className="absolute bottom-2.5 right-2.5 flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={toggleRecording}
+                        className={`flex h-8 w-8 items-center justify-center rounded-lg transition-all ${
+                          isRecording
+                            ? "bg-rose-500/20 text-rose-400 animate-pulse-glow"
+                            : "bg-white/[0.04] text-zinc-500 hover:bg-white/[0.08] hover:text-zinc-300"
+                        }`}
+                      >
+                        {isRecording ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSubmit()}
+                        disabled={!userAnswer.trim() || phase === "evaluating"}
+                        className="btn-primary flex h-8 w-8 items-center justify-center !rounded-lg !p-0"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {phase === "evaluating" && (
+                    <div className="flex items-center justify-center gap-2 text-sm text-zinc-500">
+                      <div className="h-4 w-4 animate-spin-slow rounded-full border-2 border-violet-500/30 border-t-violet-500" />
+                      Evaluating...
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Phase: Result ── */}
+          {phase === "result" && (
+            <div className="animate-fade-in-up space-y-5 text-center">
+              {/* Confetti */}
+              {showConfetti && (
+                <div className="pointer-events-none fixed inset-0 z-[70]">
+                  {Array.from({ length: 30 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="confetti-piece"
+                      style={{
+                        left: `${Math.random() * 100}%`,
+                        background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+                        animationDelay: `${Math.random() * 0.8}s`,
+                        animationDuration: `${1.5 + Math.random()}s`,
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {/* Status */}
+              <div className="animate-scale-pop">
+                {isCorrect ? (
+                  <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-500/10 shadow-glow-emerald">
+                    <CheckCircle2 className="h-8 w-8 text-emerald-400" />
+                  </div>
+                ) : (
+                  <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-rose-500/10 shadow-glow-rose">
+                    <X className="h-8 w-8 text-rose-400" />
+                  </div>
+                )}
+              </div>
+
+              <h3 className="text-lg font-bold text-zinc-100">
+                {isCorrect ? "Excellent!" : "Not quite right"}
+              </h3>
+
+              {/* Guru Feedback */}
+              {displayedFeedback && (
+                <div className="glass-card mx-auto max-w-md p-5 text-left">
+                  <div className="mb-2 flex items-center gap-2">
+                    <Volume2 className="h-3.5 w-3.5 text-violet-400" />
+                    <span className="text-xs font-semibold text-violet-400">Guru Feedback</span>
+                  </div>
+                  <p className="text-sm leading-relaxed text-zinc-300">
+                    {displayedFeedback}
+                    {displayedFeedback.length < (guruFeedback?.length ?? 0) && (
+                      <span className="ml-0.5 inline-block h-4 w-0.5 bg-violet-400 animate-blink" />
+                    )}
+                  </p>
+                </div>
+              )}
+
+              {/* Actions */}
+              {!isCorrect && !showMisconceptionBanner && (
+                <div className="flex justify-center gap-3">
+                  <button type="button" onClick={handleRetry} className="btn-primary">
+                    {round >= MAX_ROUNDS ? "Finish" : "Next Round"}
+                  </button>
+                  <button type="button" onClick={onClose} className="btn-ghost">
+                    Back to Map
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── Misconception Banner ── */}
+      {showMisconceptionBanner && (
+        <MisconceptionBanner
+          sessionId={sessionId!}
+          nodeId={nodeId}
+          nodeTitle={nodeTitle}
+          studentAnswer={lastStudentAnswer}
+          correctAnswer={correctAnswer}
+          confidence={confidence}
+          onRetry={handleRetry}
+          onDismiss={() => {
+            setShowMisconceptionBanner(false);
+            void completeGrill({ nodeId, grillSessionId: activeGrillSessionId!, grillScore: 0, streakAchieved: 0, misconceptionDetected: true, roundsTaken: round, finalVerdict: "failed" });
+            onClose();
+          }}
+        />
+      )}
+    </div>
+  );
+}
