@@ -453,22 +453,21 @@ def compute_graph_states(mastery_map: dict[str, str]) -> dict[str, str]:
     Compute visual graph states for each node.
 
     Rules:
-      green -> node is mastered
-      amber -> node not mastered and all prereqs mastered (or no prereqs)
-      gray  -> locked because prereqs are not yet mastered
+      mastered -> node is mastered
+      in_progress -> node not mastered and all prereqs mastered (or no prereqs)
+      locked -> prerequisites are not yet mastered
     """
     states: dict[str, str] = {}
     mastered_nodes = [node_id for node_id, state in mastery_map.items() if state == "mastered"]
 
     for node_id, node in KNOWLEDGE_GRAPH.items():
         if mastery_map.get(node_id) == "mastered":
-            states[node_id] = "green"
+            states[node_id] = "mastered"
             continue
         prereqs: list[str] = node["prereqs"]
         if not prereqs or get_prereqs_met(node_id, mastered_nodes):
-            states[node_id] = "amber"
+            states[node_id] = "in_progress"
         else:
-            states[node_id] = "gray"
+            states[node_id] = "locked"
 
     return states
-

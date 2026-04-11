@@ -30,6 +30,7 @@ try:
         compute_graph_state,
         compute_metacognition,
         get_calibration_rank,
+        normalize_graph_state_map,
         update_fsrs,
     )
     from backend.db.mongo import connect_mongo, create_indexes, disconnect_mongo, get_collection, get_db
@@ -86,6 +87,7 @@ except ModuleNotFoundError:
         compute_graph_state,
         compute_metacognition,
         get_calibration_rank,
+        normalize_graph_state_map,
         update_fsrs,
     )
     from db.mongo import connect_mongo, create_indexes, disconnect_mongo, get_collection, get_db
@@ -313,6 +315,11 @@ async def _load_user_state(session_id: str) -> dict[str, Any] | None:
     user_doc = await users.find_one({"session_id": session_id})
     if user_doc is None:
         return None
+
+    normalized_graph_state = normalize_graph_state_map(user_doc.get("graph_state"))
+    if not normalized_graph_state:
+        normalized_graph_state = compute_graph_state(dict(user_doc.get("mastery_map", {})), KNOWLEDGE_GRAPH)
+    user_doc["graph_state"] = normalized_graph_state
 
     unresolved_cursor = misconceptions.find({"session_id": session_id, "resolved": False})
     fsrs_cursor = fsrs_states.find({"session_id": session_id})

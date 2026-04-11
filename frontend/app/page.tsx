@@ -3,7 +3,7 @@
 import { SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
 import { BookOpen, ChevronRight, LayoutDashboard, Network, ShieldCheck, Sparkles } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo } from "react";
+import { Suspense, useEffect, useMemo } from "react";
 
 import AriaChatOnboarding from "../components/AriaChatOnboarding";
 import GrillMe from "../components/GrillMe";
@@ -18,6 +18,14 @@ type ProtectedView = "graph" | "grill" | "summary";
 
 function isProtectedView(view: string): view is ProtectedView {
   return view === "graph" || view === "grill" || view === "summary";
+}
+
+function FullScreenSpinner() {
+  return (
+    <div className="flex min-h-screen items-center justify-center">
+      <div className="h-8 w-8 animate-spin-slow rounded-full border-2 border-violet-500/30 border-t-violet-500" />
+    </div>
+  );
 }
 
 /* ── Premium Sign-In Hero ── */
@@ -170,7 +178,7 @@ function Navbar({
 /**
  * Main LearnIQ screen router with Clerk auth guarding and persistent navbar.
  */
-export default function HomePage() {
+function HomePageContent() {
   const { isLoaded, isSignedIn } = useAuth();
   const searchParams = useSearchParams();
   const {
@@ -188,6 +196,7 @@ export default function HomePage() {
     submitDiagnostic,
     startGrill,
     isLoading,
+    loadUserState,
   } = useLearnIQStore(
     useShallow((state) => ({
       screen: state.screen,
@@ -204,6 +213,7 @@ export default function HomePage() {
       submitDiagnostic: state.submitDiagnostic,
       startGrill: state.startGrill,
       isLoading: state.isLoading,
+      loadUserState: state.loadUserState,
     })),
   );
 
@@ -229,17 +239,19 @@ export default function HomePage() {
   }, [isSignedIn, viewParam, setScreen]);
 
   useEffect(() => {
+    if (isSignedIn && sessionId && !studentProfile && !isLoading) {
+      loadUserState();
+    }
+  }, [isSignedIn, sessionId, studentProfile, isLoading, loadUserState]);
+
+  useEffect(() => {
     if (isSignedIn && !sessionId && screen === "onboarding") {
       /* nothing — user must complete onboarding */
     }
   }, [isSignedIn, sessionId, screen]);
 
   if (!isLoaded) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="h-8 w-8 animate-spin-slow rounded-full border-2 border-violet-500/30 border-t-violet-500" />
-      </div>
-    );
+    return <FullScreenSpinner />;
   }
 
   if (!isSignedIn) {
@@ -318,5 +330,13 @@ export default function HomePage() {
         {screen === "summary" && <SummaryCard />}
       </div>
     </div>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <Suspense fallback={<FullScreenSpinner />}>
+      <HomePageContent />
+    </Suspense>
   );
 }

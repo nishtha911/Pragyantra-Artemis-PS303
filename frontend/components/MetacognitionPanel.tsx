@@ -23,8 +23,12 @@ function calibrationColor(score: number): string {
   return "#f43f5e";
 }
 
+function toPercent(score: number): number {
+  return Math.round(Math.max(0, Math.min(5, score)) * 20);
+}
+
 function verdictStyles(verdict: string) {
-  if (verdict === "well_calibrated" || verdict === "accurate")
+  if (verdict === "calibrated" || verdict === "well_calibrated" || verdict === "accurate")
     return { bg: "rgba(16, 185, 129, 0.08)", text: "#6ee7b7", label: "Calibrated" };
   if (verdict === "overconfident")
     return { bg: "rgba(244, 63, 94, 0.08)", text: "#fda4af", label: "Overconfident" };
@@ -109,6 +113,8 @@ export default function MetacognitionPanel({
           <div className="space-y-2.5">
             {metacognition.map((entry) => {
               const v = verdictStyles(entry.verdict);
+              const confidencePercent = toPercent(entry.user_confidence);
+              const actualPercent = toPercent(entry.actual_score);
               return (
                 <div
                   key={entry.node_id}
@@ -135,12 +141,12 @@ export default function MetacognitionPanel({
                         <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
                           <div
                             className="h-full rounded-full bg-gradient-to-r from-violet-500 to-indigo-400"
-                            style={{ width: `${entry.user_confidence}%` }}
+                            style={{ width: `${confidencePercent}%` }}
                           />
                         </div>
                       </div>
                       <span className="w-8 text-right text-[10px] tabular-nums text-zinc-500">
-                        {entry.user_confidence}%
+                        {entry.user_confidence}/5
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -149,12 +155,12 @@ export default function MetacognitionPanel({
                         <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
                           <div
                             className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-400"
-                            style={{ width: `${entry.actual_score}%` }}
+                            style={{ width: `${actualPercent}%` }}
                           />
                         </div>
                       </div>
                       <span className="w-8 text-right text-[10px] tabular-nums text-zinc-500">
-                        {entry.actual_score}%
+                        {entry.actual_score}/5
                       </span>
                     </div>
                   </div>

@@ -42,27 +42,46 @@ def compute_graph_state(
         knowledge_graph: Full graph dictionary keyed by node_id.
 
     Returns:
-        Mapping of {node_id: "green"|"amber"|"gray"} for all nodes.
-        green = mastered
-        amber = all prereqs mastered (ready to learn)
-        gray = locked
-        Nodes with no prereqs default to amber if not yet mastered.
+        Mapping of {node_id: "mastered"|"in_progress"|"locked"} for all nodes.
+        mastered = concept finished
+        in_progress = concept is available to learn now
+        locked = prerequisites are not yet mastered
+        Nodes with no prereqs default to in_progress if not yet mastered.
     """
     states: dict[str, str] = {}
     mastered = {node_id for node_id, state in mastery_map.items() if state == "mastered"}
 
     for node_id, node in knowledge_graph.items():
         if mastery_map.get(node_id) == "mastered":
-            states[node_id] = "green"
+            states[node_id] = "mastered"
             continue
 
         prereqs = node.get("prereqs", [])
         if not prereqs or all(prereq in mastered for prereq in prereqs):
-            states[node_id] = "amber"
+            states[node_id] = "in_progress"
         else:
-            states[node_id] = "gray"
+            states[node_id] = "locked"
 
     return states
+
+
+def normalize_graph_state_map(graph_state: Any) -> dict[str, str]:
+    """Normalize legacy graph state labels into the canonical frontend/backend shape."""
+    aliases = {
+        "amber": "in_progress",
+        "gray": "locked",
+        "green": "mastered",
+        "in_progress": "in_progress",
+        "locked": "locked",
+        "mastered": "mastered",
+    }
+    if not isinstance(graph_state, dict):
+        return {}
+
+    normalized: dict[str, str] = {}
+    for node_id, state in graph_state.items():
+        normalized[str(node_id)] = aliases.get(str(state), "locked")
+    return normalized
 
 
 def compute_metacognition(
@@ -228,4 +247,3 @@ def compute_memory_shield(stability: float, last_reviewed_at_iso: str) -> float:
     now_utc = datetime.now(timezone.utc)
     delta_days = (now_utc - last_reviewed_at.astimezone(timezone.utc)).total_seconds() / 86400
     return calculate_retention(stability=stability, days_elapsed=delta_days)
-
