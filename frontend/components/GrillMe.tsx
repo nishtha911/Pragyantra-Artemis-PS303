@@ -54,6 +54,55 @@ function getConfidenceEmoji(value: number): string {
   }
 }
 
+function durationToSeconds(duration: string): number {
+  const parts = duration.split(":").map((part) => Number(part));
+  if (parts.some((part) => Number.isNaN(part))) return 0;
+  if (parts.length === 2) {
+    return parts[0] * 60 + parts[1];
+  }
+  if (parts.length === 3) {
+    return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+  return 0;
+}
+
+function inferResourceTags(item: ResourceItem, topic: string, confidence: number, round: number): string[] {
+  const tags: string[] = [];
+  const title = item.title.toLowerCase();
+  const topicLower = topic.toLowerCase();
+  const seconds = durationToSeconds(item.duration_str || "0:00");
+
+  if (seconds > 0 && seconds <= 8 * 60) tags.push("Fast recap");
+  if (item.timestamps && item.timestamps.length >= 3) tags.push("Chaptered video");
+  if (confidence <= 2) tags.push("Confidence boost");
+  if (round >= 2) tags.push("Targeted retry");
+
+  if (
+    title.includes("intro") ||
+    title.includes("beginner") ||
+    title.includes("fundamental") ||
+    title.includes("basic") ||
+    title.includes("foundation")
+  ) {
+    tags.push("Foundation reset");
+  }
+
+  if (
+    title.includes("example") ||
+    title.includes("project") ||
+    title.includes("problem") ||
+    title.includes("practice")
+  ) {
+    tags.push("Worked examples");
+  }
+
+  if (title.includes(topicLower.split(" ")[0])) {
+    tags.push("Topic match");
+  }
+
+  return [...new Set(tags)].slice(0, 3);
+}
+
 export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
   const {
     sessionId,
@@ -541,6 +590,16 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
                   >
                     <div className="mb-1 text-sm font-medium text-zinc-200 line-clamp-2">{item.title}</div>
                     <div className="text-[11px] text-zinc-500">{item.channel} • {item.duration_str}</div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {inferResourceTags(item, nodeTitle, confidence, round).map((tag) => (
+                        <span
+                          key={`${item.url}-${tag}`}
+                          className="rounded-full border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[10px] font-medium text-violet-300"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
                   </a>
                 ))}
               </div>
