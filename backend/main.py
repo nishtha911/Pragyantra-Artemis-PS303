@@ -144,12 +144,16 @@ client = AsyncOpenAI()
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
     """Connect all databases on startup and close them on shutdown."""
-    await connect_mongo()
-    await create_indexes()
-    await connect_redis()
-    await connect_postgres()
-    await create_tables()
-    logger.info("All databases connected and initialized")
+    try:
+        await connect_mongo()
+        await create_indexes()
+        await connect_redis()
+        await connect_postgres()
+        await create_tables()
+        logger.info("All databases connected and initialized")
+    except Exception as e:
+        logger.error("Database connection failed during startup: %s", e)
+        logger.warning("Backend starting in degraded mode without database connectivity.")
     yield
     await disconnect_mongo()
     await disconnect_redis()
