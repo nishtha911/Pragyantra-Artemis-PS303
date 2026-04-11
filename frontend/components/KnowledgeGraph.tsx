@@ -459,58 +459,62 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
       )}
 
       {/* Help / Completion Banner */}
-      <div className="absolute inset-x-0 top-4 z-20 flex justify-center px-4">
-        {isGraphCompleted ? (
-          <div className="glass-card-sm w-full max-w-3xl border-emerald-500/30 bg-emerald-500/10 px-5 py-3 text-xs text-emerald-100">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-sm font-semibold">Graph Completed: {masteredNodes}/{totalNodes} nodes mastered</p>
-                <p className="mt-0.5 text-[11px] text-emerald-200/90">
-                  Calibration: {calibrationScore}%. {activeTrackInsight || "Next step: review insights and schedule weak-concept reinforcement."}
-                </p>
+        <div className="absolute inset-x-0 bottom-8 z-20 flex justify-center px-4 pointer-events-none">
+          {isGraphCompleted ? (
+            <div className="glass-card w-full max-w-3xl border border-emerald-500/30 bg-zinc-950/90 p-5 shadow-[0_8px_32px_rgba(16,185,129,0.15)] backdrop-blur-2xl pointer-events-auto transform transition-all animate-fade-in-up">
+              <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+                <div className="flex-1 text-center md:text-left">
+                  <div className="flex items-center justify-center md:justify-start gap-2 mb-1">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+                    </span>
+                    <h3 className="text-base font-semibold text-emerald-100 placeholder:">Track Mastered</h3>
+                  </div>
+                  <p className="text-xs text-zinc-400">
+                    Calibration: <span className="font-medium text-emerald-300">{calibrationScore}%</span>. {activeTrackInsight || "You have successfully demonstrated mastery of this syllabus."}
+                  </p>
+                </div>
+                
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleAdvanceGraph()}
+                    disabled={isAdvancing || !sessionId}
+                    className="btn-primary group relative overflow-hidden"
+                  >
+                    <span className="relative z-10 flex items-center gap-2">
+                       {isAdvancing ? (
+                         <>
+                           <svg className="h-4 w-4 animate-spin text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                           Generating Next Track
+                         </>
+                       ) : (
+                         <>
+                           Generate Advanced Graph
+                           <svg className="h-4 w-4 transition-transform group-hover:translate-x-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                         </>
+                       )}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScreen("summary")}
+                    className="btn-ghost"
+                  >
+                    View Insights
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleAdvanceGraph()}
-                  disabled={isAdvancing || !sessionId}
-                  className="rounded-lg border border-fuchsia-300/35 bg-fuchsia-300/10 px-3 py-1.5 text-[11px] font-semibold text-fuchsia-100 transition-colors hover:bg-fuchsia-300/20 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {isAdvancing ? "Generating..." : "Generate Advanced Graph"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScreen("summary")}
-                  className="rounded-lg border border-emerald-300/35 bg-emerald-300/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-100 transition-colors hover:bg-emerald-300/20"
-                >
-                  View Insights
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScreen("dashboard")}
-                  className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-white/10"
-                >
-                  Open Dashboard
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScreen("mentor")}
-                  className="rounded-lg border border-cyan-300/35 bg-cyan-300/10 px-3 py-1.5 text-[11px] font-semibold text-cyan-100 transition-colors hover:bg-cyan-300/20"
-                >
-                  Ask Mentor
-                </button>
-              </div>
+              {advanceError && (
+                <p className="mt-3 text-center text-[11px] text-rose-400">{advanceError}</p>
+              )}
             </div>
-            {advanceError && (
-              <p className="mt-2 text-[11px] text-rose-200">{advanceError}</p>
-            )}
-          </div>
-        ) : (
-          <div className="glass-card-sm animate-pulse-glow border-violet-500/30 px-6 py-2.5 text-xs font-semibold tracking-wide text-violet-300 pointer-events-none">
-            ✨ Click any glowing node to begin your Grill Session!
-          </div>
-        )}
-      </div>
+          ) : (
+            <div className="glass-card-sm animate-pulse-glow border-violet-500/30 px-6 py-2.5 text-xs font-semibold tracking-wide text-violet-300 pointer-events-none">
+              ✨ Click any glowing pending node to begin your Grill Session
+            </div>
+          )}
+        </div>
 
       {/* Locked tooltip */}
       {lockedTooltipNodeId && (

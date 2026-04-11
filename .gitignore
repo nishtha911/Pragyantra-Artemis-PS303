@@ -44,3 +44,6 @@ venv.bak/
 Thumbs.db
 .idea/
 .vscode/
+
+# Local Dev Scripts
+start_backend_clean.bat

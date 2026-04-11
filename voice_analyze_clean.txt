@@ -1,0 +1,79 @@
+@app.post("/api/grill/voice-analyze", response_model=APIResponse)
+async def grill_voice_analyze(request: VoiceAnalyzeRequest) -> dict:
+    """Analyze voice transcript for confidence/stutter signals and return coach response."""
+    try:
+        transcript: str = request.transcript.strip()
+        node_title: str = request.node_title.strip()
+        question: str = request.question.strip()
+        stutter_detected: bool = request.stutter_detected
+        silence_ratio: float = request.silence_ratio
+        word_count: int = request.word_count
+
+        if not transcript:
+            return err_response("No transcript provided.")
+
+
+        # Build confidence signal string for the model
+        signals = []
+        if stutter_detected:
+            signals.append("The student stuttered or repeated words while answering.")
+        if silence_ratio > 0.4:
+            signals.append("There were long pauses during the student's answer (high silence ratio).")
+        if word_count < 8:
+            signals.append("The student gave a very short answer (possible uncertainty).")
+
+        signal_text = " ".join(signals) if signals else "The student answered fluently and confidently."
+
+        system_prompt = """You are Guru, a voice-based 1v1 AI tutor who is supportive, direct, and encouraging.
+You evaluate a student's spoken answer and provide instant coaching feedback.
+
+Your tone rules:
+- If the student stuttered or hesitated: start with "Hey, take a breath — you're doing fine." Then gently guide.
+- If the student gave a short or uncertain answer: encourage them to elaborate, gently probe.
+- If the student answered well and confidently: say "Perfect! You're on the right track." and reinforce.
+- NEVER be sarcastic. NEVER say "good try". Be a real coach.
+- Keep your response to 2-3 sentences MAX. It must be spoken aloud.
+- End with PASSED, RETRY, or FAILED on a new line based on the answer quality."""
+
+        user_prompt = f"""Topic: {node_title}
+Question: {question}
+Student's answer: {transcript}
+Voice signals: {signal_text}
+
+Evaluate the answer and respond as Guru (2-3 sentences, then PASSED/RETRY/FAILED)."""
+
+        try:
+            completion = await asyncio.wait_for(
+                client.chat.completions.create(
+                    model="gpt-4o-mini",
+                    temperature=0.4,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                ),
+                timeout=8.0,
+            )
+            raw = (completion.choices[0].message.content or "").strip()
+            guru_reply, verdict = _parse_guru_output(raw)
+        except Exception as e:
+            logger.error("Voice analyze LLM error: %s", e, exc_info=True)
+            if stutter_detected:
+                guru_reply = "Hey, take a breath — you're doing fine. Try again, I'm here with you."
+            else:
+                guru_reply = "Good effort. Try to be more specific about the core concept here."
+            verdict = "RETRY"
+
+        return ok_response({
+            "guru_reply": guru_reply,
+            "verdict": verdict,
+            "passed": verdict == "PASSED",
+            "retry": verdict == "RETRY",
+            "failed": verdict == "FAILED",
+            "stutter_detected": stutter_detected,
+            "empathy_mode": stutter_detected or silence_ratio > 0.4,
+        })
+    except Exception as e:
+        logger.error("Voice analyze route failed: %s", e, exc_info=True)
+        return err_response(str(e))
+

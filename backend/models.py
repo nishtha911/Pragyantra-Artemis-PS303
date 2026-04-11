@@ -135,6 +135,18 @@ class GraphSwitchRequest(LearnIQModel):
     track_id: str
 
 
+class VoiceAnalyzeRequest(LearnIQModel):
+    """Voice transcript confidence analysis payload."""
+
+    transcript: str
+    node_title: str = "the concept"
+    question: str = ""
+    stutter_detected: bool = False
+    silence_ratio: float = 0.0
+    word_count: int = 0
+    session_id: str = ""
+
+
 class APIResponse(LearnIQModel):
     """Standard API envelope for non-streaming responses."""
 

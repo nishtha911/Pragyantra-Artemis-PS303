@@ -1,0 +1,308 @@
+export interface VoiceAnalyzeResponse {
+
+}
+  }
+    throw toRequestError(error);
+  } catch (error: unknown) {
+    throw new Error("Request failed");
+    }
+      return payload.data as { transcript: string };
+      }
+        throw new Error(payload.error ?? "Request failed");
+      if (!response.ok || !payload.ok) {
+    if (isApiEnvelope(payload)) {
+    const payload = await parseJsonResponse(response);
+    });
+      body: formData,
+      method: "POST",
+    const response = await fetch(`${API_BASE}/api/grill/voice`, {
+  try {
+export async function transcribeVoice(formData: FormData): Promise<{ transcript: string }> {
+/** Transcribe voice blob via Whisper endpoint. */
+
+}
+  }
+    throw toRequestError(error);
+  } catch (error: unknown) {
+    return await post<UserStateResponse>("/api/grill/complete", payload);
+  try {
+}): Promise<UserStateResponse> {
+  final_verdict: string;
+  rounds_taken: number;
+  misconception_detected: boolean;
+  streak_achieved: number;
+  grill_score: number;
+  grill_session_id: string;
+  node_id: string;
+  session_id: string;
+export async function completeGrillSession(payload: {
+/** Complete grill session and return updated user and FSRS data. */
+
+}
+  }
+    throw toRequestError(error);
+  } catch (error: unknown) {
+    return await post<GrillSubmitResponse>("/api/grill", payload);
+  try {
+}): Promise<GrillSubmitResponse> {
+  previous_context: string;
+  round_num: number;
+  confidence: number;
+  user_answer: string;
+  node_title: string;
+  node_id: string;
+  session_id: string;
+export async function submitGrillAnswer(payload: {
+/** Submit one grill answer and get Guru verdict. */
+
+}
+  }
+    throw toRequestError(error);
+  } catch (error: unknown) {
+    });
+      node_id: nodeId,
+      session_id: sessionId,
+    return await post<GrillStartResponse>("/api/grill/start", {
+  try {
+): Promise<GrillStartResponse> {
+  nodeId: string,
+  sessionId: string,
+export async function startGrillSession(
+/** Start grill session for a node. */
+
+}
+  }
+    throw toRequestError(error);
+  } catch (error: unknown) {
+    return await post<QuestionResponse>("/api/question", input);
+  try {
+}): Promise<QuestionResponse> {
+  student_interest: string;
+  bloom_level: number;
+  node_id: string;
+  session_id: string;
+export async function getQuestion(input: {
+/** Request one adaptive question from backend. */
+
+}
+  }
+    throw toRequestError(error);
+  } catch (error: unknown) {
+    return await post<UserStateResponse>("/api/assess", { session_id: sessionId, answers });
+  try {
+): Promise<UserStateResponse> {
+  answers: DiagnosticAnswerPayload[],
+  sessionId: string,
+export async function assessDiagnostic(
+/** Submit diagnostic answers and return updated user state. */
+
+}
+  }
+    throw toRequestError(error);
+  } catch (error: unknown) {
+    return await post<{ session_id: string } & UserStateResponse>("/api/session/init", { profile });
+  try {
+export async function initSession(profile: StudentProfile): Promise<{ session_id: string } & UserStateResponse> {
+/** Initialize session profile and return initial user payload. */
+
+}
+  }
+    throw toRequestError(error);
+  } catch (error: unknown) {
+    return payload as T;
+    }
+      throw new Error("Request failed");
+    if (!response.ok) {
+    }
+      return payload.data as T;
+      }
+        throw new Error(payload.error ?? "Request failed");
+      if (!response.ok || !payload.ok) {
+    if (isApiEnvelope(payload)) {
+
+    const payload = await parseJsonResponse(response);
+    const response = await fetch(`${API_BASE}${path}`, { method: "GET" });
+  try {
+export async function get<T>(path: string): Promise<T> {
+
+}
+  }
+    throw toRequestError(error);
+  } catch (error: unknown) {
+    return payload as T;
+    }
+      throw new Error("Request failed");
+    if (!response.ok) {
+    }
+      return payload.data as T;
+      }
+        throw new Error(payload.error ?? "Request failed");
+      if (!response.ok || !payload.ok) {
+    if (isApiEnvelope(payload)) {
+
+    const payload = await parseJsonResponse(response);
+    });
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    const response = await fetch(`${API_BASE}${path}`, {
+  try {
+export async function post<T>(path: string, body: unknown): Promise<T> {
+
+}
+  }
+    return raw;
+  } catch {
+    return JSON.parse(raw) as unknown;
+  try {
+  const raw = await response.text();
+  }
+    return response.json();
+  if (contentType.includes("application/json")) {
+  const contentType = response.headers.get("content-type") ?? "";
+async function parseJsonResponse(response: Response): Promise<unknown> {
+
+}
+  return new Error("Request failed");
+  }
+    return new Error(error.message);
+  if (error instanceof Error && error.message) {
+function toRequestError(error: unknown): Error {
+
+}
+  );
+    Object.prototype.hasOwnProperty.call(maybe, "error")
+    Object.prototype.hasOwnProperty.call(maybe, "data") &&
+    typeof maybe.ok === "boolean" &&
+  return (
+  const maybe = payload as Record<string, unknown>;
+  if (typeof payload !== "object" || payload === null) return false;
+function isApiEnvelope(payload: unknown): payload is ApiEnvelope<unknown> {
+
+}
+  nodes: Array<import("./knowledge-graph").KnowledgeNode>;
+export interface GraphResponse {
+
+}
+  documents: unknown[];
+  answer: string;
+export interface MentorResponse {
+
+}
+  timestamps: Array<{ time: string; topic: string }>;
+  duration_str: string;
+  thumbnail: string;
+  url: string;
+  channel: string;
+  title: string;
+export interface ResourceItem {
+
+}
+  misconception_id?: string;
+  simpler_question: string;
+  analogy: string;
+  correction: string;
+  what_went_wrong: string;
+  misconception_name: string;
+export interface ExplainResponse {
+
+}
+  failed: boolean;
+  retry: boolean;
+  passed: boolean;
+  guru_reply: string;
+export interface GrillSubmitResponse {
+
+}
+  node_title: string;
+  grill_session_id: string;
+export interface GrillStartResponse {
+
+}
+  explanation: string;
+  bloom_label: string;
+  bloom_level: number;
+  answer: string;
+  correct: string;
+  options: string[];
+  question: string;
+export interface QuestionResponse {
+
+}
+  retention_percent?: number;
+  next_review_at?: string;
+  fsrs_states: FsrsStatePayload[];
+  misconception_history?: Array<Record<string, unknown>>;
+  unresolved_misconceptions: Array<Record<string, unknown>>;
+  user: UserDocumentPayload;
+export interface UserStateResponse {
+
+}
+  retention_percent: number;
+  repetitions: number;
+  interval_days: number;
+  next_review_at: string;
+  last_reviewed_at: string;
+  difficulty: number;
+  stability: number;
+  node_id: string;
+export interface FsrsStatePayload {
+
+}
+  grill_max_streak: number;
+  misconceptions_fixed: number;
+  nodes_completed: string[];
+  calibration_rank: string;
+  calibration_score: number;
+  }>;
+    verdict: "overconfident" | "underconfident" | "calibrated";
+    gap: number;
+    actual_score: number;
+    user_confidence: number;
+    node_title: string;
+    node_id: string;
+  metacognition: Array<{
+  graph_state: Record<string, NodeState>;
+  confidence_map: Record<string, number>;
+  mastery_map: Record<string, MasteryState>;
+  knowledge_graph?: Record<string, import("./knowledge-graph").KnowledgeNode>;
+  };
+    self_rated_level: number;
+    deadline: string;
+    interest: string;
+    weak_areas: string[];
+    goal: string;
+    domain: string;
+  profile: {
+  created_at?: string;
+  session_id: string;
+export interface UserDocumentPayload {
+
+}
+  confidence: number;
+  is_correct: boolean;
+  node_id: string;
+export interface DiagnosticAnswerPayload {
+
+}
+  selfRatedLevel: number;
+  deadline: string;
+  interest: string;
+  weakAreas: string[];
+  goal: string;
+  domain: string;
+export interface StudentProfile {
+
+}
+  error: string | null;
+  data: T | null;
+  ok: boolean;
+interface ApiEnvelope<T> {
+
+export const API_BASE = "http://localhost:8000";
+
+import type { MasteryState, NodeState } from "./knowledge-graph";
+
+/** Centralized API client functions for LearnIQ frontend. */
+}
+  return await post("/api/mentor", { question });

@@ -84,7 +84,7 @@ export default function PersonalizedGraphBuilder() {
 
         <div className="grid gap-4 md:grid-cols-2">
           <div className="glass-card space-y-3 p-5">
-            <label className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Domain</label>
+            <label className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Graph Topic / Name</label>
             <input
               value={domain}
               onChange={(event) => setDomain(event.target.value)}
@@ -115,6 +115,10 @@ export default function PersonalizedGraphBuilder() {
                 onChange={(event) => {
                   const picked = event.target.files ? Array.from(event.target.files) : [];
                   setFiles(picked);
+                  if (picked.length > 0 && domain === "Machine Learning") {
+                    const baseName = picked[0].name.split('.').slice(0, -1).join('.');
+                    setDomain(baseName.replace(/[-_]/g, ' '));
+                  }
                 }}
               />
             </label>

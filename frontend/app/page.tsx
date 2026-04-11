@@ -47,7 +47,7 @@ function writeSessionMap(map: Record<string, string>): void {
 }
 
 function isProtectedView(view: string): view is ProtectedView {
-  return view === "graph" || view === "grill" || view === "summary" || view === "dashboard" || view === "mentor";
+  return view === "graph" || view === "grill" || view === "summary" || view === "dashboard" || view === "mentor" || view === "personalized";
 }
 
 function FullScreenSpinner() {
