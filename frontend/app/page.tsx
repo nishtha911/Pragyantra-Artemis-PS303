@@ -344,6 +344,7 @@ function HomePageContent() {
   );
   const [isDomainMenuOpen, setIsDomainMenuOpen] = useState(false);
   const [restoredForUserId, setRestoredForUserId] = useState<string | null>(null);
+  const [isRestoringSession, setIsRestoringSession] = useState(false);
 
   const unresolvedNodeIds = useMemo(() => {
     const ids = misconceptionHistory
@@ -379,34 +380,48 @@ function HomePageContent() {
   useEffect(() => {
     if (!isLoaded) return;
     if (!isSignedIn || !userId) {
+      setIsRestoringSession(false);
       setRestoredForUserId(null);
       return;
     }
 
     if (restoredForUserId === userId) return;
 
-    const map = readSessionMap();
-    const mappedSessionId = map[userId];
+    let cancelled = false;
+    const restore = async () => {
+      setIsRestoringSession(true);
+      const map = readSessionMap();
+      const mappedSessionId = map[userId];
 
-    if (mappedSessionId) {
-      if (sessionId !== mappedSessionId) {
-        void loadUserState(mappedSessionId);
+      if (mappedSessionId) {
+        if (sessionId !== mappedSessionId) {
+          await loadUserState(mappedSessionId);
+        }
+      } else if (sessionId) {
+        // Persisted session belongs to a different signed-in Clerk user.
+        resetSession();
       }
-    } else if (sessionId) {
-      // Persisted session belongs to a different signed-in Clerk user.
-      resetSession();
-    }
 
-    setRestoredForUserId(userId);
+      if (!cancelled) {
+        setRestoredForUserId(userId);
+        setIsRestoringSession(false);
+      }
+    };
+
+    void restore();
+    return () => {
+      cancelled = true;
+    };
   }, [isLoaded, isSignedIn, userId, restoredForUserId, sessionId, loadUserState, resetSession]);
 
   useEffect(() => {
     if (!isLoaded || !isSignedIn || !userId || !sessionId) return;
+    if (restoredForUserId !== userId || isRestoringSession) return;
     const map = readSessionMap();
     if (map[userId] === sessionId) return;
     map[userId] = sessionId;
     writeSessionMap(map);
-  }, [isLoaded, isSignedIn, userId, sessionId]);
+  }, [isLoaded, isSignedIn, userId, sessionId, restoredForUserId, isRestoringSession]);
 
   useEffect(() => {
     if (isSignedIn && isProtectedView(viewParam)) {
