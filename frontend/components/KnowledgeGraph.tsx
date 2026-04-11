@@ -263,9 +263,7 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
         className="!bg-transparent"
       >
         <Background color="rgba(139, 92, 246, 0.04)" gap={28} size={1} />
-        <Controls
-          className="!bg-transparent !border-white/[0.06] !shadow-none [&>button]:!bg-white/[0.03] [&>button]:!border-white/[0.06] [&>button]:!text-zinc-500 [&>button:hover]:!bg-white/[0.06]"
-        />
+        <Controls />
       </ReactFlow>
 
       {/* Legend */}

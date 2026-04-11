@@ -3,32 +3,49 @@
 @tailwind utilities;
 
 /* ═══════════════════════════════════════════════════════
-   LEARNIQ PREMIUM DESIGN SYSTEM
-   Dark luxury meets intelligent warmth
-   ═══════════════════════════════════════════════════════ */
+  ARIVON NEURAL GALLERY DESIGN SYSTEM
+  ═══════════════════════════════════════════════════════ */
 
 :root {
-  --bg-void: #030308;
-  --bg-deep: #060612;
-  --bg-base: #0a0a1a;
-  --bg-surface: #111128;
-  --bg-elevated: #181838;
-  --bg-card: rgba(15, 15, 40, 0.6);
-  --glass-bg: rgba(255, 255, 255, 0.03);
-  --glass-border: rgba(255, 255, 255, 0.07);
-  --glass-border-hover: rgba(255, 255, 255, 0.14);
+  /* Surfaces */
+  --bg: #131315;
+  --surface-lo: #1c1b1d;
+  --surface-container: #201f22;
+  --surface-hi: #2a2a2c;
+  --surface-variant: #353437;
+  --surface-lowest: #0e0e10;
+
+  /* Colors */
+  --primary: #ffffff;
+  --primary-dim: #c6c6c7;
+  --on-primary: #2f3131;
+  --secondary: #b2c5ff;
+  --secondary-container: #304780;
+  --on-secondary: #142d65;
+  --on-surface: #e5e1e4;
+  --on-surface-variant: #c4c7c8;
+
+  /* Typography */
+  --font-body: var(--font-inter), system-ui, sans-serif;
+  --font-label: var(--font-label), monospace;
+
+  /* Radius */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+
+  /* Compatibility aliases for existing classes */
+  --bg-void: var(--surface-lowest);
+  --glass-bg: rgba(53, 52, 55, 0.4);
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --glass-border-hover: rgba(255, 255, 255, 0.16);
   --accent-violet: #8b5cf6;
   --accent-indigo: #6366f1;
   --accent-cyan: #22d3ee;
-  --accent-gradient: linear-gradient(135deg, #8b5cf6, #6366f1, #22d3ee);
-  --glow-violet: 0 0 40px rgba(139, 92, 246, 0.15);
-  --glow-violet-strong: 0 0 60px rgba(139, 92, 246, 0.25);
-  --glow-emerald: 0 0 40px rgba(16, 185, 129, 0.2);
-  --glow-amber: 0 0 30px rgba(245, 158, 11, 0.15);
-  --glow-rose: 0 0 30px rgba(244, 63, 94, 0.15);
-  --text-primary: #f0f0f8;
-  --text-secondary: #a0a0c0;
-  --text-tertiary: #606080;
+  --accent-gradient: linear-gradient(135deg, var(--primary) 0%, var(--primary-dim) 100%);
+  --text-primary: var(--on-surface);
+  --text-secondary: var(--on-surface-variant);
+  --text-tertiary: #8b8d8f;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
@@ -66,8 +83,9 @@ body,
 }
 
 body {
-  background: var(--bg-void);
-  color: var(--text-primary);
+  background: var(--bg);
+  color: var(--on-surface);
+  font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -80,7 +98,7 @@ body {
 /* ─── Glass Card ─── */
 @layer components {
   .glass-card {
-    background: var(--glass-bg);
+    background: rgba(53, 52, 55, 0.4);
     backdrop-filter: blur(20px) saturate(1.5);
     -webkit-backdrop-filter: blur(20px) saturate(1.5);
     border: 1px solid var(--glass-border);
@@ -93,7 +111,7 @@ body {
   }
 
   .glass-card-sm {
-    background: var(--glass-bg);
+    background: rgba(53, 52, 55, 0.4);
     backdrop-filter: blur(16px) saturate(1.3);
     -webkit-backdrop-filter: blur(16px) saturate(1.3);
     border: 1px solid var(--glass-border);
@@ -102,7 +120,7 @@ body {
   }
 
   .glass-navbar {
-    background: rgba(5, 5, 16, 0.7);
+    background: rgba(53, 52, 55, 0.4);
     backdrop-filter: blur(24px) saturate(1.8);
     -webkit-backdrop-filter: blur(24px) saturate(1.8);
     border-bottom: 1px solid var(--glass-border);
@@ -143,21 +161,22 @@ body {
 
   /* Premium Button */
   .btn-primary {
-    background: linear-gradient(135deg, #7c3aed, #6366f1);
-    color: #fff;
+    background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dim) 100%);
+    color: var(--on-primary);
     border: none;
     border-radius: var(--radius-md);
-    font-weight: 600;
+    font-weight: 700;
     font-size: 0.95rem;
     line-height: 1;
     min-height: 2.75rem;
     padding: 0.8rem 1.4rem;
     cursor: pointer;
     transition: all 0.25s ease;
-    box-shadow: 0 4px 20px rgba(124, 58, 237, 0.25);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
     position: relative;
     overflow: hidden;
     letter-spacing: 0.01em;
+    font-family: var(--font-label);
   }
 
   .btn-primary::after {
@@ -171,7 +190,7 @@ body {
 
   .btn-primary:hover {
     transform: translateY(-1px);
-    box-shadow: 0 6px 30px rgba(124, 58, 237, 0.35);
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
   }
 
   .btn-primary:hover::after {
@@ -191,7 +210,7 @@ body {
 
   .btn-ghost {
     background: transparent;
-    color: var(--text-secondary);
+    color: var(--secondary);
     border: 1px solid var(--glass-border);
     border-radius: var(--radius-md);
     font-weight: 500;
@@ -201,12 +220,13 @@ body {
     padding: 0.8rem 1.35rem;
     cursor: pointer;
     transition: all 0.25s ease;
+    font-family: var(--font-label);
   }
 
   .btn-ghost:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--surface-container);
     border-color: var(--glass-border-hover);
-    color: var(--text-primary);
+    color: var(--primary);
   }
 
   /* Premium Input */
@@ -265,6 +285,30 @@ body {
     opacity: 0.35;
     cursor: not-allowed;
   }
+}
+
+/* Crucial React Flow Control Button Overrides */
+.react-flow__controls {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4) !important;
+  background: var(--surface-container) !important;
+  border-radius: var(--r-md) !important;
+  overflow: hidden;
+}
+
+.react-flow__controls-button {
+  background: var(--surface-container) !important;
+  border: none !important;
+  border-bottom: 1px solid var(--surface-lo) !important;
+  color: var(--on-surface-variant) !important;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--surface-hi) !important;
+  color: var(--primary) !important;
+}
+
+.react-flow__controls-button svg {
+  fill: currentColor !important;
 }
 
 /* ─── Ambient Background ─── */

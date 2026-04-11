@@ -19,12 +19,15 @@ import { useShallow } from "zustand/react/shallow";
 
 type ProtectedView = "graph" | "grill" | "summary" | "dashboard" | "mentor";
 
-const CLERK_SESSION_MAP_KEY = "learniq-clerk-session-map-v1";
+const CLERK_SESSION_MAP_KEY = "arivon-clerk-session-map-v1";
+const LEGACY_CLERK_SESSION_MAP_KEY = "learniq-clerk-session-map-v1";
 
 function readSessionMap(): Record<string, string> {
   if (typeof window === "undefined") return {};
   try {
-    const raw = window.localStorage.getItem(CLERK_SESSION_MAP_KEY);
+    const raw =
+      window.localStorage.getItem(CLERK_SESSION_MAP_KEY) ??
+      window.localStorage.getItem(LEGACY_CLERK_SESSION_MAP_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (typeof parsed !== "object" || parsed === null) return {};
@@ -238,7 +241,7 @@ function Navbar({
 }
 
 /**
- * Main LearnIQ screen router with Clerk auth guarding and persistent navbar.
+ * Main Arivon screen router with Clerk auth guarding and persistent navbar.
  */
 function HomePageContent() {
   const { isLoaded, isSignedIn, userId } = useAuth();
@@ -252,6 +255,8 @@ function HomePageContent() {
     metacognition,
     calibrationScore,
     calibrationRank,
+    fsrsStates,
+    customGraph,
     nodesCompleted,
     misconceptionHistory,
     activeGrillNodeId,
@@ -271,6 +276,8 @@ function HomePageContent() {
       metacognition: state.metacognition,
       calibrationScore: state.calibrationScore,
       calibrationRank: state.calibrationRank,
+      fsrsStates: state.fsrsStates,
+      customGraph: state.customGraph,
       nodesCompleted: state.nodesCompleted,
       misconceptionHistory: state.misconceptionHistory,
       activeGrillNodeId: state.activeGrillNodeId,
@@ -299,6 +306,21 @@ function HomePageContent() {
       .filter(Boolean);
     return [...new Set(ids)];
   }, [misconceptionHistory]);
+
+  const dueReviews = useMemo(() => {
+    const now = Date.now();
+    return Object.entries(fsrsStates)
+      .map(([nodeId, fsrs]) => ({
+        nodeId,
+        title: customGraph?.[nodeId]?.title ?? getNodeTitle(nodeId),
+        nextReviewAt: fsrs.nextReviewAt,
+        dueAt: Date.parse(fsrs.nextReviewAt),
+      }))
+      .filter((item) => Number.isFinite(item.dueAt) && item.dueAt <= now)
+      .sort((a, b) => a.dueAt - b.dueAt)
+      .slice(0, 5)
+      .map(({ dueAt, ...rest }) => rest);
+  }, [fsrsStates, customGraph]);
 
   const viewParam = searchParams?.get("view") ?? "";
 
@@ -449,6 +471,7 @@ function HomePageContent() {
               metacognition={metacognition}
               calibrationScore={calibrationScore}
               calibrationRank={calibrationRank}
+              dueReviews={dueReviews}
             />
           </div>
         )}

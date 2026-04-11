@@ -15,6 +15,22 @@ interface MetacognitionPanelProps {
   metacognition: MetacognitionEntry[];
   calibrationScore: number;
   calibrationRank: string;
+  dueReviews: Array<{
+    nodeId: string;
+    title: string;
+    nextReviewAt: string;
+  }>;
+}
+
+function formatReviewTime(isoDate: string): string {
+  const time = Date.parse(isoDate);
+  if (!Number.isFinite(time)) return "Scheduled";
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(time));
 }
 
 function calibrationColor(score: number): string {
@@ -42,6 +58,7 @@ export default function MetacognitionPanel({
   metacognition,
   calibrationScore,
   calibrationRank,
+  dueReviews,
 }: MetacognitionPanelProps) {
   const color = calibrationColor(calibrationScore);
   const radius = 42;
@@ -109,6 +126,27 @@ export default function MetacognitionPanel({
 
       {/* Node Cards */}
       <div className="flex-1 overflow-y-auto px-4 py-4">
+        <div className="mb-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5">
+          <div className="mb-2.5 flex items-center justify-between">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">Daily Review Queue</p>
+            <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10px] font-semibold text-zinc-300">
+              {dueReviews.length} due
+            </span>
+          </div>
+          {dueReviews.length > 0 ? (
+            <div className="space-y-2">
+              {dueReviews.map((review) => (
+                <div key={review.nodeId} className="rounded-lg border border-white/[0.05] bg-white/[0.015] px-2.5 py-2">
+                  <p className="truncate text-xs font-medium text-zinc-200">{review.title}</p>
+                  <p className="mt-0.5 text-[10px] text-zinc-500">Due {formatReviewTime(review.nextReviewAt)}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[11px] leading-relaxed text-zinc-500">No reviews due right now. Keep your streak alive to stay ahead.</p>
+          )}
+        </div>
+
         {hasData ? (
           <div className="space-y-2.5">
             {metacognition.map((entry) => {

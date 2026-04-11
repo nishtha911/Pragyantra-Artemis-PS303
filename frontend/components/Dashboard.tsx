@@ -1,13 +1,17 @@
 "use client";
 
+import { useUser } from "@clerk/nextjs";
 import { useLearnIQStore } from "../lib/store";
 import { useShallow } from "zustand/react/shallow";
-import { BookOpen, Flame, LayoutDashboard, BrainCircuit, Target, Sparkles, Network, MessageSquare, ShieldCheck, PieChart, Activity } from "lucide-react";
+import { BookOpen, Flame, Network, MessageSquare, ShieldCheck, PieChart, Target } from "lucide-react";
 
 export default function Dashboard() {
   const {
     studentProfile,
     calibrationScore,
+    grillMaxStreak,
+    customGraph,
+    sessionId,
     nodesCompleted,
     setScreen,
     misconceptionHistory,
@@ -15,16 +19,22 @@ export default function Dashboard() {
     useShallow((state) => ({
       studentProfile: state.studentProfile,
       calibrationScore: state.calibrationScore,
+      grillMaxStreak: state.grillMaxStreak,
+      customGraph: state.customGraph,
+      sessionId: state.sessionId,
       nodesCompleted: state.nodesCompleted,
       setScreen: state.setScreen,
       misconceptionHistory: state.misconceptionHistory,
     })),
   );
+  const { user } = useUser();
 
   const domain = studentProfile?.domain || "Your Subject";
-  const name = "Student"; // Would get from Clerk if needed
-  
-  const unresolvedCount = misconceptionHistory.filter(m => (m as any).resolved !== true).length;
+  const name = user?.firstName?.trim() || user?.username || "Learner";
+  const unresolvedCount = misconceptionHistory.filter((m) => (m as any).resolved !== true).length;
+  const totalNodes = Object.keys(customGraph || {}).length;
+  const hasProgress = !!sessionId && (nodesCompleted.length > 0 || calibrationScore > 0);
+  const masteryPercent = totalNodes > 0 ? Math.round((nodesCompleted.length / totalNodes) * 100) : 0;
 
   return (
     <div className="flex h-full w-full flex-col overflow-y-auto px-6 py-8 md:px-8 md:py-10">
@@ -39,6 +49,20 @@ export default function Dashboard() {
             Let's conquer your <span className="text-violet-400 font-medium">{domain}</span> goals today.
           </p>
         </div>
+
+        {hasProgress && (
+          <div className="glass-card flex items-center justify-between gap-4 p-5">
+            <div>
+              <p className="text-sm font-semibold text-zinc-200">Progress Snapshot</p>
+              <p className="mt-1 text-xs text-zinc-400">
+                {nodesCompleted.length}/{totalNodes || "-"} nodes mastered • Calibration {calibrationScore}%
+              </p>
+            </div>
+            <button type="button" onClick={() => setScreen("graph")} className="btn-primary">
+              Continue Learning ({masteryPercent}%)
+            </button>
+          </div>
+        )}
 
         {/* Top Stats */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -64,7 +88,7 @@ export default function Dashboard() {
             <span className="text-sm font-medium text-zinc-500 mb-2 flex items-center gap-2">
                <Flame className="h-4 w-4 text-amber-400" /> Streak
             </span>
-            <span className="text-3xl font-bold text-white">0</span>
+            <span className="text-3xl font-bold text-white">{grillMaxStreak}</span>
           </div>
         </div>
 
