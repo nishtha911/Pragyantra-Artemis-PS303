@@ -3,7 +3,7 @@
 import { useUser } from "@clerk/nextjs";
 import { useLearnIQStore } from "../lib/store";
 import { useShallow } from "zustand/react/shallow";
-import { BookOpen, Flame, Network, MessageSquare, ShieldCheck, PieChart, Target } from "lucide-react";
+import { BookOpen, Flame, Network, MessageSquare, ShieldCheck, PieChart, Sparkles, Target } from "lucide-react";
 
 export default function Dashboard() {
   const {
@@ -95,7 +95,7 @@ export default function Dashboard() {
         {/* Action Modes */}
         <div>
           <h2 className="mb-4 text-2xl font-bold text-white">Select Mode</h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
             <button
               onClick={() => setScreen("graph")}
               className="group relative overflow-hidden rounded-2xl border border-white/[0.06] bg-gradient-to-br from-violet-500/10 to-indigo-500/10 p-7 text-left transition-all hover:-translate-y-0.5 hover:border-violet-500/30 hover:shadow-glow-violet"
@@ -130,6 +130,18 @@ export default function Dashboard() {
               <PieChart className="mb-4 h-8 w-8 text-emerald-400" />
               <h3 className="mb-2 text-xl font-bold text-white">Summary Stats</h3>
               <p className="text-sm leading-relaxed text-zinc-300">Review your detailed analytics, history, and metacognition progress.</p>
+            </button>
+
+            <button
+              onClick={() => setScreen("personalized")}
+              className="group relative overflow-hidden rounded-2xl border border-white/[0.06] bg-gradient-to-br from-fuchsia-500/10 to-violet-500/10 p-7 text-left transition-all hover:-translate-y-0.5 hover:border-fuchsia-500/30 hover:shadow-glow-violet"
+            >
+              <div className="absolute -right-4 -top-4 rounded-full bg-fuchsia-500/20 p-6 transition-transform group-hover:scale-110">
+                <Sparkles className="h-10 w-10 text-fuchsia-300 opacity-50" />
+              </div>
+              <Sparkles className="mb-4 h-8 w-8 text-fuchsia-300" />
+              <h3 className="mb-2 text-xl font-bold text-white">Personalized Track</h3>
+              <p className="text-sm leading-relaxed text-zinc-300">Upload your own material and generate a custom knowledge graph grounded in your resources.</p>
             </button>
           </div>
         </div>

@@ -184,7 +184,22 @@ const nodeTypes = { learnNode: LearnNode };
 
 /* ── Main Canvas ── */
 function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: KnowledgeGraphProps) {
-  const { graphState, masteryMap, calibrationScore, fsrsStates, customGraph, activeDomain, graphVersion } = useLearnIQStore(
+  const {
+    graphState,
+    masteryMap,
+    calibrationScore,
+    fsrsStates,
+    customGraph,
+    activeDomain,
+    graphVersion,
+    graphTracks,
+    activeTrackId,
+    activeTrackInsight,
+    sessionId,
+    advanceToAdvancedTrack,
+    switchTrack,
+    setScreen,
+  } = useLearnIQStore(
     useShallow((state) => ({
       graphState: state.graphState,
       masteryMap: state.masteryMap,
@@ -193,12 +208,53 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
       customGraph: state.customGraph,
       activeDomain: state.activeDomain,
       graphVersion: state.graphVersion,
+      graphTracks: state.graphTracks,
+      activeTrackId: state.activeTrackId,
+      activeTrackInsight: state.activeTrackInsight,
+      sessionId: state.sessionId,
+      advanceToAdvancedTrack: state.advanceToAdvancedTrack,
+      switchTrack: state.switchTrack,
+      setScreen: state.setScreen,
     })),
   );
 
   const lockedTimerRef = useRef<number | null>(null);
   const [lockedTooltipNodeId, setLockedTooltipNodeId] = useState<string | null>(null);
   const [evidencePanel, setEvidencePanel] = useState<EvidencePanelState | null>(null);
+  const [isAdvancing, setIsAdvancing] = useState(false);
+  const [isSwitchingTrack, setIsSwitchingTrack] = useState(false);
+  const [advanceError, setAdvanceError] = useState<string>("");
+
+  const handleAdvanceGraph = useCallback(async () => {
+    if (!sessionId || isAdvancing) return;
+    setIsAdvancing(true);
+    setAdvanceError("");
+    try {
+      await advanceToAdvancedTrack();
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : "Failed to generate advanced graph.";
+      setAdvanceError(message);
+    } finally {
+      setIsAdvancing(false);
+    }
+  }, [sessionId, isAdvancing, advanceToAdvancedTrack]);
+
+  const handleTrackSwitch = useCallback(
+    async (trackId: string) => {
+      if (!trackId || trackId === activeTrackId || isSwitchingTrack) return;
+      setIsSwitchingTrack(true);
+      setAdvanceError("");
+      try {
+        await switchTrack(trackId);
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : "Failed to switch track.";
+        setAdvanceError(message);
+      } finally {
+        setIsSwitchingTrack(false);
+      }
+    },
+    [activeTrackId, isSwitchingTrack, switchTrack],
+  );
 
   const parseEvidence = useCallback((raw: string) => {
     const match = raw.match(/^\[Source:\s*([^\]]+)\]\s*(.*)$/i);
@@ -217,6 +273,12 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
   );
 
   const unresolvedSet = useMemo(() => new Set(unresolvedNodeIds), [unresolvedNodeIds]);
+  const totalNodes = allNodes.length;
+  const masteredNodes = useMemo(
+    () => allNodes.filter((node) => (currentState[node.id] ?? "locked") === "mastered").length,
+    [allNodes, currentState],
+  );
+  const isGraphCompleted = totalNodes > 0 && masteredNodes >= totalNodes;
 
   const flowNodes: Node[] = useMemo(
     () =>
@@ -294,11 +356,86 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
 
   return (
     <div className="relative h-full w-full">
-      {/* Help Banner */}
-      <div className="absolute inset-x-0 top-4 z-20 flex justify-center pointer-events-none">
-        <div className="glass-card-sm animate-pulse-glow border-violet-500/30 px-6 py-2.5 text-xs font-semibold tracking-wide text-violet-300">
-          ✨ Click any glowing node to begin your Grill Session!
+      {/* Track Switcher */}
+      {graphTracks.length > 0 && (
+        <div className="absolute left-4 top-4 z-30 w-[320px] max-w-[calc(100%-2rem)] rounded-xl border border-white/[0.08] bg-void/80 p-3 backdrop-blur-xl">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">Learning Tracks</p>
+          <div className="mt-2 flex items-center gap-2">
+            <select
+              value={activeTrackId ?? ""}
+              disabled={isSwitchingTrack}
+              onChange={(event) => void handleTrackSwitch(event.target.value)}
+              className="w-full rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-2 text-xs text-zinc-200 outline-none transition-colors focus:border-violet-400/50"
+            >
+              {graphTracks.map((track) => {
+                const count = track.node_count ?? 0;
+                const mastered = track.mastered_count ?? 0;
+                return (
+                  <option key={track.track_id} value={track.track_id}>
+                    {track.title} ({mastered}/{count})
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+          {activeTrackInsight && (
+            <p className="mt-2 text-[11px] leading-relaxed text-zinc-400">{activeTrackInsight}</p>
+          )}
         </div>
+      )}
+
+      {/* Help / Completion Banner */}
+      <div className="absolute inset-x-0 top-4 z-20 flex justify-center px-4">
+        {isGraphCompleted ? (
+          <div className="glass-card-sm w-full max-w-3xl border-emerald-500/30 bg-emerald-500/10 px-5 py-3 text-xs text-emerald-100">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold">Graph Completed: {masteredNodes}/{totalNodes} nodes mastered</p>
+                <p className="mt-0.5 text-[11px] text-emerald-200/90">
+                  Calibration: {calibrationScore}%. {activeTrackInsight || "Next step: review insights and schedule weak-concept reinforcement."}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleAdvanceGraph()}
+                  disabled={isAdvancing || !sessionId}
+                  className="rounded-lg border border-fuchsia-300/35 bg-fuchsia-300/10 px-3 py-1.5 text-[11px] font-semibold text-fuchsia-100 transition-colors hover:bg-fuchsia-300/20 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isAdvancing ? "Generating..." : "Generate Advanced Graph"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreen("summary")}
+                  className="rounded-lg border border-emerald-300/35 bg-emerald-300/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-100 transition-colors hover:bg-emerald-300/20"
+                >
+                  View Insights
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreen("dashboard")}
+                  className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-white/10"
+                >
+                  Open Dashboard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreen("mentor")}
+                  className="rounded-lg border border-cyan-300/35 bg-cyan-300/10 px-3 py-1.5 text-[11px] font-semibold text-cyan-100 transition-colors hover:bg-cyan-300/20"
+                >
+                  Ask Mentor
+                </button>
+              </div>
+            </div>
+            {advanceError && (
+              <p className="mt-2 text-[11px] text-rose-200">{advanceError}</p>
+            )}
+          </div>
+        ) : (
+          <div className="glass-card-sm animate-pulse-glow border-violet-500/30 px-6 py-2.5 text-xs font-semibold tracking-wide text-violet-300 pointer-events-none">
+            ✨ Click any glowing node to begin your Grill Session!
+          </div>
+        )}
       </div>
 
       {/* Locked tooltip */}

@@ -122,6 +122,19 @@ class GraphGenerateRequest(LearnIQModel):
     resource_text: str | None = None
 
 
+class GraphAdvanceRequest(LearnIQModel):
+    """Generate and switch to an advanced continuation graph track."""
+
+    session_id: str
+
+
+class GraphSwitchRequest(LearnIQModel):
+    """Switch active graph track for a session."""
+
+    session_id: str
+    track_id: str
+
+
 class APIResponse(LearnIQModel):
     """Standard API envelope for non-streaming responses."""
 

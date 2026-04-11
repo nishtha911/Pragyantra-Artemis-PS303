@@ -9,6 +9,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import AriaChatOnboarding from "../components/AriaChatOnboarding";
 import Dashboard from "../components/Dashboard";
 import MentorChat from "../components/MentorChat";
+import PersonalizedGraphBuilder from "../components/PersonalizedGraphBuilder";
 import GrillMe from "../components/GrillMe";
 import KnowledgeGraph from "../components/KnowledgeGraph";
 import MetacognitionPanel from "../components/MetacognitionPanel";
@@ -17,7 +18,7 @@ import { getNodeTitle } from "../lib/knowledge-graph";
 import { useLearnIQStore } from "../lib/store";
 import { useShallow } from "zustand/react/shallow";
 
-type ProtectedView = "graph" | "grill" | "summary" | "dashboard" | "mentor";
+type ProtectedView = "graph" | "grill" | "summary" | "dashboard" | "mentor" | "personalized";
 
 const CLERK_SESSION_MAP_KEY = "arivon-clerk-session-map-v1";
 const LEGACY_CLERK_SESSION_MAP_KEY = "learniq-clerk-session-map-v1";
@@ -194,7 +195,7 @@ function Navbar({
   isGrillActive: boolean;
   grillNodeTitle: string | null;
   calibrationScore: number;
-  onNav: (sc: "dashboard" | "summary" | "mentor") => void;
+  onNav: (sc: "dashboard" | "summary" | "mentor" | "personalized") => void;
   onToggleDomainMenu: () => void;
   onDomainChange: (domain: string) => void;
   isDomainMenuOpen: boolean;
@@ -274,6 +275,10 @@ function Navbar({
         <button type="button" onClick={() => onNav("mentor")} className="btn-ghost flex items-center gap-1.5 px-4 py-2 text-sm">
           <Bot className="h-3 w-3" />
           Mentor
+        </button>
+        <button type="button" onClick={() => onNav("personalized")} className="btn-ghost flex items-center gap-1.5 px-4 py-2 text-sm">
+          <Sparkles className="h-3 w-3" />
+          Personalized
         </button>
         <button type="button" onClick={() => onNav("summary")} className="btn-ghost flex items-center gap-1.5 px-4 py-2 text-sm">
           <ShieldCheck className="h-3 w-3" />
@@ -554,6 +559,7 @@ function HomePageContent() {
         {screen === "summary" && <SummaryCard />}
         {screen === "dashboard" && <Dashboard />}
         {screen === "mentor" && <MentorChat />}
+        {screen === "personalized" && <PersonalizedGraphBuilder />}
       </div>
     </div>
   );

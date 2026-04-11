@@ -136,6 +136,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
   const [explanation, setExplanation] = useState<string>("");
   const [confidence, setConfidence] = useState<number>(0);
   const [userAnswer, setUserAnswer] = useState<string>("");
+  const [answerRationale, setAnswerRationale] = useState<string>("");
   const [phase, setPhase] = useState<GrillPhase>("confidence");
   const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
   const [guruFeedback, setGuruFeedback] = useState<string>("");
@@ -144,6 +145,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
   const [showConfetti, setShowConfetti] = useState<boolean>(false);
   const [showMisconceptionBanner, setShowMisconceptionBanner] = useState<boolean>(false);
   const [lastStudentAnswer, setLastStudentAnswer] = useState<string>("");
+  const [lastSubmittedRationale, setLastSubmittedRationale] = useState<string>("");
   const [resources, setResources] = useState<ResourceItem[]>([]);
   const [isLoadingResources, setIsLoadingResources] = useState<boolean>(false);
   const [isRecording, setIsRecording] = useState<boolean>(false);
@@ -152,6 +154,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
   const [voiceError, setVoiceError] = useState<string>("");
   const [latestTranscript, setLatestTranscript] = useState<string>("");
   const [autoSubmitTimer, setAutoSubmitTimer] = useState<number | null>(null);
+  const [isPassPersisted, setIsPassPersisted] = useState<boolean>(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -168,11 +171,13 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
       setPhase("confidence");
       setConfidence(0);
       setUserAnswer("");
+      setAnswerRationale("");
       setGuruFeedback("");
       setDisplayedFeedback("");
       setIsCorrect(null);
       setResources([]);
       setShowMisconceptionBanner(false);
+      setIsPassPersisted(false);
       try {
         const resp = await getQuestion({
           session_id: sessionId!,
@@ -264,9 +269,13 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
   // ── Submit answer ──
   async function handleSubmit(answerOverride?: string) {
     const answerText = (answerOverride ?? userAnswer).trim();
+    const isMcqQuestion = options.length > 0;
+    const rationaleText = answerRationale.trim();
     if (!answerText) return;
+    if (isMcqQuestion && rationaleText.length < 8) return;
     setPhase("evaluating");
     setLastStudentAnswer(answerText);
+    setLastSubmittedRationale(rationaleText);
 
     try {
       const resp = await submitGrillAnswer({
@@ -276,7 +285,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
         user_answer: answerText,
         confidence,
         round_num: round,
-        previous_context: `Misconceptions: ${JSON.stringify(node?.misconceptions || [])}`,
+        previous_context: `Misconceptions: ${JSON.stringify(node?.misconceptions || [])}\nSelected Option Justification: ${rationaleText || "N/A"}`,
         question: questionText,
         options,
         correct_answer: options.length > 0 ? correctAnswer : undefined,
@@ -303,11 +312,26 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
           /* TTS optional */
         }
 
-        setTimeout(async () => {
+        setTimeout(() => {
           setShowConfetti(false);
-          await completeGrill({ nodeId, grillSessionId: activeGrillSessionId!, grillScore: 100, streakAchieved: streak + 1, misconceptionDetected: false, roundsTaken: round, finalVerdict: "passed" });
-          onClose();
-        }, 2500);
+        }, 1800);
+
+        if (!isPassPersisted && activeGrillSessionId) {
+          setIsPassPersisted(true);
+          try {
+            await completeGrill({
+              nodeId,
+              grillSessionId: activeGrillSessionId,
+              grillScore: 100,
+              streakAchieved: streak + 1,
+              misconceptionDetected: false,
+              roundsTaken: round,
+              finalVerdict: "passed",
+            });
+          } catch {
+            setIsPassPersisted(false);
+          }
+        }
       } else {
         setStreak(0);
         if (resources.length === 0) {
@@ -570,6 +594,18 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
                         );
                       })}
                     </div>
+                    <div className="mt-4 space-y-2">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Why this option?</div>
+                      <textarea
+                        value={answerRationale}
+                        onChange={(event) => setAnswerRationale(event.target.value)}
+                        placeholder="Explain in 1-3 lines why your selected option is correct."
+                        disabled={phase === "evaluating"}
+                        rows={3}
+                        className="input-premium w-full resize-none"
+                      />
+                      <p className="text-[11px] text-zinc-500">Required for MCQ submission to reduce guess-copy behavior.</p>
+                    </div>
                   </div>
                 )}
               </div>
@@ -605,9 +641,15 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
                     <div className="relative">
                       <textarea
                         ref={textareaRef}
-                        value={userAnswer}
-                        onChange={(e) => setUserAnswer(e.target.value)}
-                        placeholder="Type your answer..."
+                        value={options.length > 0 ? answerRationale : userAnswer}
+                        onChange={(e) => {
+                          if (options.length > 0) {
+                            setAnswerRationale(e.target.value);
+                          } else {
+                            setUserAnswer(e.target.value);
+                          }
+                        }}
+                        placeholder={options.length > 0 ? "Explain why your selected option is correct..." : "Type your answer..."}
                         disabled={phase === "evaluating"}
                         rows={3}
                         className="input-premium w-full resize-none pr-14"
@@ -621,7 +663,12 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
                       <button
                         type="button"
                         onClick={() => void handleSubmit()}
-                        disabled={!userAnswer.trim() || phase === "evaluating"}
+                        disabled={
+                          phase === "evaluating" ||
+                          (options.length > 0
+                            ? !userAnswer.trim() || answerRationale.trim().length < 8
+                            : !userAnswer.trim())
+                        }
                         className="btn-primary absolute bottom-2.5 right-2.5 px-3 py-1 text-xs"
                       >
                         Submit
@@ -727,6 +774,14 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
                             );
                           })}
                         </div>
+                        <div className="mt-4 rounded-lg border border-white/[0.08] bg-white/[0.02] p-3">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Your explanation</p>
+                          <p className="mt-1 text-sm leading-relaxed text-zinc-300">{lastSubmittedRationale || "No explanation provided."}</p>
+                        </div>
+                        <div className="mt-2 rounded-lg border border-emerald-400/25 bg-emerald-500/8 p-3">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">Correct answer</p>
+                          <p className="mt-1 text-sm text-emerald-100">{correctAnswer || "N/A"}</p>
+                        </div>
                       </div>
                     )}
 
@@ -808,25 +863,57 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
                 </div>
               ) : (
                 (sessionMode === "voice" ? (
-                  <div className="glass-card mx-auto max-w-md p-5 text-left">
-                    <div className="mb-2 flex items-center gap-2">
-                      <Volume2 className="h-3.5 w-3.5 text-violet-400" />
-                      <span className="text-xs font-semibold text-violet-400">Voice Mentor</span>
-                    </div>
-                    <p className="text-sm leading-relaxed text-zinc-300">
-                      Mentor feedback is delivered by voice. Continue speaking to proceed.
-                    </p>
-                  </div>
-                ) : (
-                  displayedFeedback && (
-                    <div className="glass-card mx-auto max-w-md p-5 text-left">
+                  <div className="mx-auto w-full max-w-3xl space-y-4">
+                    <div className="glass-card p-5 text-left">
                       <div className="mb-2 flex items-center gap-2">
                         <Volume2 className="h-3.5 w-3.5 text-violet-400" />
-                        <span className="text-xs font-semibold text-violet-400">Guru Feedback</span>
+                        <span className="text-xs font-semibold text-violet-400">Voice Mentor</span>
                       </div>
-                      <p className="text-sm leading-relaxed text-zinc-300">{displayedFeedback}</p>
+                      <p className="text-sm leading-relaxed text-zinc-300">
+                        Mentor feedback is delivered by voice. Continue speaking to proceed.
+                      </p>
                     </div>
-                  )
+                    {explanation && (
+                      <div className="glass-card p-5 text-left">
+                        <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-emerald-300">Why this is correct</div>
+                        <p className="text-sm leading-relaxed text-zinc-300">{explanation}</p>
+                      </div>
+                    )}
+                    <div className="flex justify-center gap-3">
+                      <button type="button" onClick={onClose} className="btn-primary">
+                        Back to Map
+                      </button>
+                      <button type="button" onClick={() => void loadQuestion(1)} className="btn-ghost">
+                        Practice Again
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mx-auto w-full max-w-3xl space-y-4">
+                    {displayedFeedback && (
+                      <div className="glass-card p-5 text-left">
+                        <div className="mb-2 flex items-center gap-2">
+                          <Volume2 className="h-3.5 w-3.5 text-violet-400" />
+                          <span className="text-xs font-semibold text-violet-400">Guru Feedback</span>
+                        </div>
+                        <p className="text-sm leading-relaxed text-zinc-300">{displayedFeedback}</p>
+                      </div>
+                    )}
+                    {explanation && (
+                      <div className="glass-card p-5 text-left">
+                        <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-emerald-300">Why this is correct</div>
+                        <p className="text-sm leading-relaxed text-zinc-300">{explanation}</p>
+                      </div>
+                    )}
+                    <div className="flex justify-center gap-3">
+                      <button type="button" onClick={onClose} className="btn-primary">
+                        Back to Map
+                      </button>
+                      <button type="button" onClick={() => void loadQuestion(1)} className="btn-ghost">
+                        Practice Again
+                      </button>
+                    </div>
+                  </div>
                 ))
               )}
             </div>

@@ -68,6 +68,8 @@ try:
         GrillStartRequest,
         InitSessionRequest,
         GraphGenerateRequest,
+        GraphAdvanceRequest,
+        GraphSwitchRequest,
         MentorRequest,
         QuestionRequest,
         TextSpeakRequest,
@@ -130,6 +132,8 @@ except ModuleNotFoundError:
         GrillStartRequest,
         InitSessionRequest,
         GraphGenerateRequest,
+        GraphAdvanceRequest,
+        GraphSwitchRequest,
         MentorRequest,
         QuestionRequest,
         TextSpeakRequest,
@@ -758,6 +762,73 @@ def _validate_question_payload(payload: dict[str, Any]) -> bool:
     return True
 
 
+def _build_track_snapshot(user_doc: dict[str, Any], *, track_id: str | None = None, title: str | None = None, level: str | None = None) -> dict[str, Any]:
+    """Create a graph track snapshot from active user state."""
+    graph = user_doc.get("knowledge_graph", {})
+    nodes_completed = list(user_doc.get("nodes_completed", []))
+    node_count = len(graph) if isinstance(graph, dict) else 0
+    mastered_count = len(nodes_completed)
+    safe_track_id = track_id or str(user_doc.get("active_track_id") or "track_foundation")
+    safe_level = level or ("advanced" if "advanced" in safe_track_id else "foundation")
+    safe_title = title or ("Advanced Track" if safe_level == "advanced" else "Foundation Track")
+    now_iso = _now_utc().isoformat()
+    return {
+        "track_id": safe_track_id,
+        "title": safe_title,
+        "level": safe_level,
+        "domain": user_doc.get("knowledge_graph_domain", (user_doc.get("profile", {}) or {}).get("domain", "Machine Learning")),
+        "insight": str(user_doc.get("active_track_insight", "")).strip(),
+        "knowledge_graph": graph if isinstance(graph, dict) else {},
+        "mastery_map": dict(user_doc.get("mastery_map", {})),
+        "confidence_map": dict(user_doc.get("confidence_map", {})),
+        "graph_state": dict(user_doc.get("graph_state", {})),
+        "metacognition": list(user_doc.get("metacognition", [])),
+        "calibration_score": int(user_doc.get("calibration_score", 0)),
+        "calibration_rank": str(user_doc.get("calibration_rank", "Guesser")),
+        "nodes_completed": nodes_completed,
+        "misconceptions_fixed": int(user_doc.get("misconceptions_fixed", 0)),
+        "grill_max_streak": int(user_doc.get("grill_max_streak", 0)),
+        "node_count": node_count,
+        "mastered_count": mastered_count,
+        "updated_at": now_iso,
+        "created_at": str(user_doc.get("created_at", now_iso)),
+    }
+
+
+def _upsert_track_snapshot(tracks: list[dict[str, Any]], snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    """Insert or replace a track snapshot by track_id."""
+    next_tracks = [t for t in tracks if str(t.get("track_id")) != str(snapshot.get("track_id"))]
+    next_tracks.append(snapshot)
+    return next_tracks
+
+
+def _compose_lagging_insight(metacognition: list[dict[str, Any]]) -> str:
+    """Create a concise descriptive insight for lagging areas and improvement focus."""
+    if not metacognition:
+        return "You completed the foundation graph. Continue with advanced application and synthesis tasks."
+
+    ranked = sorted(
+        [m for m in metacognition if isinstance(m, dict)],
+        key=lambda row: abs(float(row.get("gap", 0))),
+        reverse=True,
+    )
+    top = ranked[:2]
+    if not top:
+        return "Your calibration is stable. Move to advanced scenario-based problem solving."
+
+    parts: list[str] = []
+    for row in top:
+        title = str(row.get("node_title") or row.get("node_id") or "a key concept")
+        verdict = str(row.get("verdict") or "calibrated")
+        if verdict == "overconfident":
+            parts.append(f"{title}: you tend to overestimate mastery; improve by writing explicit reasoning checks")
+        elif verdict == "underconfident":
+            parts.append(f"{title}: you are better than you think; improve by committing to first-principles explanations")
+        else:
+            parts.append(f"{title}: maintain consistency with higher-difficulty retrieval")
+    return "; ".join(parts)
+
+
 async def _load_user_state(session_id: str) -> dict[str, Any] | None:
     """Load and serialize full user state from MongoDB."""
     users = get_collection("users")
@@ -767,6 +838,25 @@ async def _load_user_state(session_id: str) -> dict[str, Any] | None:
     user_doc = await users.find_one({"session_id": session_id})
     if user_doc is None:
         return None
+
+    active_track_id = str(user_doc.get("active_track_id") or "track_foundation")
+    raw_tracks = user_doc.get("graph_tracks")
+    tracks = raw_tracks if isinstance(raw_tracks, list) else []
+    active_snapshot = _build_track_snapshot(user_doc, track_id=active_track_id)
+    tracks = _upsert_track_snapshot([t for t in tracks if isinstance(t, dict)], active_snapshot)
+    user_doc["graph_tracks"] = tracks
+    user_doc["active_track_id"] = active_track_id
+    await users.update_one(
+        {"session_id": session_id},
+        {
+            "$set": {
+                "graph_tracks": tracks,
+                "active_track_id": active_track_id,
+                "active_track_insight": active_snapshot.get("insight", ""),
+                "updated_at": _now_utc(),
+            }
+        },
+    )
 
     custom_graph = user_doc.get("knowledge_graph", KNOWLEDGE_GRAPH)
     normalized_graph_state = normalize_graph_state_map(user_doc.get("graph_state"))
@@ -786,6 +876,9 @@ async def _load_user_state(session_id: str) -> dict[str, Any] | None:
         "unresolved_misconceptions": _serialize_document(unresolved),
         "misconception_history": _serialize_document(history),
         "fsrs_states": _serialize_document(fsrs),
+        "graph_tracks": _serialize_document(tracks),
+        "active_track_id": active_track_id,
+        "active_track_insight": str(active_snapshot.get("insight", "")),
     }
 
 
@@ -938,6 +1031,139 @@ async def graph_generate(request: GraphGenerateRequest) -> dict[str, Any]:
         return err_response(str(e))
 
 
+@app.post("/api/graph/advance", response_model=APIResponse)
+async def graph_advance(request: GraphAdvanceRequest) -> dict[str, Any]:
+    """Archive current track progress, generate advanced continuation graph, and switch active track."""
+    try:
+        users = get_collection("users")
+        user_doc = await users.find_one({"session_id": request.session_id})
+        if user_doc is None:
+            return err_response("Session not found.")
+
+        current_track_id = str(user_doc.get("active_track_id") or "track_foundation")
+        tracks = [t for t in user_doc.get("graph_tracks", []) if isinstance(t, dict)]
+        tracks = _upsert_track_snapshot(tracks, _build_track_snapshot(user_doc, track_id=current_track_id))
+
+        profile = user_doc.get("profile", {}) if isinstance(user_doc.get("profile"), dict) else {}
+        domain = str(profile.get("domain", "Machine Learning"))
+        goal = str(profile.get("goal", "")).strip()
+        lagging_insight = _compose_lagging_insight(list(user_doc.get("metacognition", [])))
+        advanced_goal = (
+            f"{goal}. Create an advanced continuation syllabus beyond fundamentals. "
+            f"Focus weak areas and improvements: {lagging_insight}"
+        ).strip()
+
+        generated = await _generate_dynamic_graph(domain, advanced_goal)
+        graph_data = _normalize_graph_payload(generated)
+
+        new_track_id = f"track_advanced_{uuid.uuid4().hex[:8]}"
+        now = _now_utc()
+        new_track_snapshot = {
+            "track_id": new_track_id,
+            "title": f"Advanced {domain}",
+            "level": "advanced",
+            "domain": domain,
+            "insight": lagging_insight,
+            "knowledge_graph": graph_data,
+            "mastery_map": {},
+            "confidence_map": {},
+            "graph_state": compute_graph_state({}, graph_data),
+            "metacognition": [],
+            "calibration_score": 0,
+            "calibration_rank": get_calibration_rank(0),
+            "nodes_completed": [],
+            "misconceptions_fixed": 0,
+            "grill_max_streak": 0,
+            "node_count": len(graph_data),
+            "mastered_count": 0,
+            "created_at": now.isoformat(),
+            "updated_at": now.isoformat(),
+        }
+        tracks = _upsert_track_snapshot(tracks, new_track_snapshot)
+
+        await users.update_one(
+            {"session_id": request.session_id},
+            {
+                "$set": {
+                    "knowledge_graph": graph_data,
+                    "knowledge_graph_domain": domain,
+                    "active_track_id": new_track_id,
+                    "active_track_insight": lagging_insight,
+                    "graph_tracks": tracks,
+                    "mastery_map": {},
+                    "confidence_map": {},
+                    "graph_state": compute_graph_state({}, graph_data),
+                    "metacognition": [],
+                    "calibration_score": 0,
+                    "calibration_rank": get_calibration_rank(0),
+                    "nodes_completed": [],
+                    "misconceptions_fixed": 0,
+                    "grill_max_streak": 0,
+                    "updated_at": now,
+                }
+            },
+        )
+
+        await _upsert_dynamic_graph(request.session_id, domain, graph_data)
+        state = await _load_user_state(request.session_id)
+        return ok_response({"insight": lagging_insight, **(state or {})})
+    except Exception as e:
+        logger.error("Graph advance route failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
+@app.post("/api/graph/switch", response_model=APIResponse)
+async def graph_switch(request: GraphSwitchRequest) -> dict[str, Any]:
+    """Switch active graph track while preserving progress snapshots."""
+    try:
+        users = get_collection("users")
+        user_doc = await users.find_one({"session_id": request.session_id})
+        if user_doc is None:
+            return err_response("Session not found.")
+
+        tracks = [t for t in user_doc.get("graph_tracks", []) if isinstance(t, dict)]
+        if not tracks:
+            return err_response("No graph tracks found for this session.")
+
+        current_track_id = str(user_doc.get("active_track_id") or "track_foundation")
+        tracks = _upsert_track_snapshot(tracks, _build_track_snapshot(user_doc, track_id=current_track_id))
+
+        target = next((t for t in tracks if str(t.get("track_id")) == request.track_id), None)
+        if target is None:
+            return err_response("Requested track not found.")
+
+        graph_data = target.get("knowledge_graph") if isinstance(target.get("knowledge_graph"), dict) else {}
+        now = _now_utc()
+        await users.update_one(
+            {"session_id": request.session_id},
+            {
+                "$set": {
+                    "knowledge_graph": graph_data,
+                    "knowledge_graph_domain": str(target.get("domain", user_doc.get("knowledge_graph_domain", "Machine Learning"))),
+                    "active_track_id": str(target.get("track_id")),
+                    "active_track_insight": str(target.get("insight", "")),
+                    "graph_tracks": tracks,
+                    "mastery_map": dict(target.get("mastery_map", {})),
+                    "confidence_map": dict(target.get("confidence_map", {})),
+                    "graph_state": dict(target.get("graph_state", compute_graph_state({}, graph_data))),
+                    "metacognition": list(target.get("metacognition", [])),
+                    "calibration_score": int(target.get("calibration_score", 0)),
+                    "calibration_rank": str(target.get("calibration_rank", get_calibration_rank(0))),
+                    "nodes_completed": list(target.get("nodes_completed", [])),
+                    "misconceptions_fixed": int(target.get("misconceptions_fixed", 0)),
+                    "grill_max_streak": int(target.get("grill_max_streak", 0)),
+                    "updated_at": now,
+                }
+            },
+        )
+
+        state = await _load_user_state(request.session_id)
+        return ok_response(state)
+    except Exception as e:
+        logger.error("Graph switch route failed: %s", e, exc_info=True)
+        return err_response(str(e))
+
+
 @app.post("/api/session/init", response_model=APIResponse)
 async def init_session(request: InitSessionRequest) -> dict[str, Any]:
     """Create a new user session and initialize persisted profile/state."""
@@ -962,11 +1188,36 @@ async def init_session(request: InitSessionRequest) -> dict[str, Any]:
             custom_graph = await _resolve_session_graph(session_id, domain)
 
         graph_state = compute_graph_state({}, custom_graph)
+        base_track_id = "track_foundation"
+        base_track_snapshot = {
+            "track_id": base_track_id,
+            "title": "Foundation Track",
+            "level": "foundation",
+            "domain": profile.get("domain", "Machine Learning"),
+            "insight": "Complete this foundation map to unlock advanced continuation topics.",
+            "knowledge_graph": custom_graph,
+            "mastery_map": {},
+            "confidence_map": {},
+            "graph_state": graph_state,
+            "metacognition": [],
+            "calibration_score": 0,
+            "calibration_rank": get_calibration_rank(0),
+            "nodes_completed": [],
+            "misconceptions_fixed": 0,
+            "grill_max_streak": 0,
+            "node_count": len(custom_graph),
+            "mastered_count": 0,
+            "created_at": now.isoformat(),
+            "updated_at": now.isoformat(),
+        }
 
         user_doc: dict[str, Any] = {
             "session_id": session_id,
             "knowledge_graph": custom_graph,
             "knowledge_graph_domain": profile.get("domain", "Machine Learning"),
+            "active_track_id": base_track_id,
+            "active_track_insight": base_track_snapshot["insight"],
+            "graph_tracks": [base_track_snapshot],
             "created_at": now,
             "updated_at": now,
             "profile": profile,
@@ -1075,7 +1326,9 @@ async def question(request: QuestionRequest) -> dict[str, Any]:
         mode = (request.question_mode or "mcq").strip().lower()
         round_num = request.round_num or 1
         if mode == "mixed":
-            requested_type = "mcq" if round_num % 2 == 1 else "short_answer"
+            seed = f"{request.session_id}:{request.node_id}"
+            parity = int(hashlib.md5(seed.encode("utf-8")).hexdigest(), 16) % 2
+            requested_type = "short_answer" if (round_num + parity) % 2 == 0 else "mcq"
         elif mode in {"mcq", "short_answer"}:
             requested_type = mode
         else:
