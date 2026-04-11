@@ -28,6 +28,33 @@ interface EvidencePanelState {
   evidence: string[];
 }
 
+function formatRelativeTime(iso?: string): string {
+  if (!iso) return "just now";
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "just now";
+
+  const deltaSeconds = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (deltaSeconds < 60) return "just now";
+
+  const minutes = Math.floor(deltaSeconds / 60);
+  if (minutes < 60) return `Updated ${minutes}m ago`;
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Updated ${hours}h ago`;
+
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `Updated ${days}d ago`;
+
+  const weeks = Math.floor(days / 7);
+  if (weeks < 5) return `Updated ${weeks}w ago`;
+
+  const months = Math.floor(days / 30);
+  if (months < 12) return `Updated ${months}mo ago`;
+
+  const years = Math.floor(days / 365);
+  return `Updated ${years}y ago`;
+}
+
 
 /* ── State‑derived visuals ── */
 function stateStyles(state: NodeState): {
@@ -273,6 +300,20 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
   );
 
   const unresolvedSet = useMemo(() => new Set(unresolvedNodeIds), [unresolvedNodeIds]);
+  const sortedTracks = useMemo(() => {
+    return [...graphTracks].sort((a, b) => {
+      const aTs = Date.parse(a.updated_at || a.created_at || "");
+      const bTs = Date.parse(b.updated_at || b.created_at || "");
+      if (Number.isFinite(aTs) && Number.isFinite(bTs)) return bTs - aTs;
+      if (Number.isFinite(bTs)) return 1;
+      if (Number.isFinite(aTs)) return -1;
+      return 0;
+    });
+  }, [graphTracks]);
+  const activeTrack = useMemo(
+    () => sortedTracks.find((track) => track.track_id === activeTrackId) ?? null,
+    [sortedTracks, activeTrackId],
+  );
   const totalNodes = allNodes.length;
   const masteredNodes = useMemo(
     () => allNodes.filter((node) => (currentState[node.id] ?? "locked") === "mastered").length,
@@ -357,7 +398,7 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
   return (
     <div className="relative h-full w-full">
       {/* Track Switcher */}
-      {graphTracks.length > 0 && (
+      {sortedTracks.length > 0 && (
         <div className="absolute left-4 top-4 z-30 w-[320px] max-w-[calc(100%-2rem)] rounded-xl border border-white/[0.08] bg-void/80 p-3 backdrop-blur-xl">
           <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">Learning Tracks</p>
           <div className="mt-2 flex items-center gap-2">
@@ -367,20 +408,53 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
               onChange={(event) => void handleTrackSwitch(event.target.value)}
               className="w-full rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-2 text-xs text-zinc-200 outline-none transition-colors focus:border-violet-400/50"
             >
-              {graphTracks.map((track) => {
+              {sortedTracks.map((track) => {
                 const count = track.node_count ?? 0;
                 const mastered = track.mastered_count ?? 0;
+                const level = track.level?.toLowerCase() === "advanced" ? "ADV" : "FOUND";
                 return (
                   <option key={track.track_id} value={track.track_id}>
-                    {track.title} ({mastered}/{count})
+                    [{level}] {track.title} ({mastered}/{count})
                   </option>
                 );
               })}
             </select>
           </div>
+          {activeTrack && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+                activeTrack.level?.toLowerCase() === "advanced"
+                  ? "border border-fuchsia-300/40 bg-fuchsia-300/10 text-fuchsia-100"
+                  : "border border-emerald-300/35 bg-emerald-300/10 text-emerald-100"
+              }`}>
+                {activeTrack.level?.toLowerCase() === "advanced" ? "Advanced" : "Foundation"}
+              </span>
+              <span className="rounded-full border border-white/[0.12] bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-zinc-200">
+                {activeTrack.mastered_count ?? 0}/{activeTrack.node_count ?? 0} mastered
+              </span>
+            </div>
+          )}
           {activeTrackInsight && (
             <p className="mt-2 text-[11px] leading-relaxed text-zinc-400">{activeTrackInsight}</p>
           )}
+          <div className="mt-2 space-y-1.5 border-t border-white/[0.08] pt-2">
+            {sortedTracks.map((track) => {
+              const stamp = track.updated_at || track.created_at;
+              return (
+                <div
+                  key={`${track.track_id}-meta`}
+                  className={`flex items-center justify-between rounded-md px-2 py-1 text-[10px] ${
+                    track.track_id === activeTrackId
+                      ? "bg-white/[0.06] text-zinc-200"
+                      : "bg-white/[0.02] text-zinc-500"
+                  }`}
+                >
+                  <span className="truncate pr-2">{track.title}</span>
+                  <span className="shrink-0">{formatRelativeTime(stamp)}</span>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
