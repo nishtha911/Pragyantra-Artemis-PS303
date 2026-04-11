@@ -1,13 +1,13 @@
-# LearnIQ
+# Arivon
 
-LearnIQ is an AI-powered adaptive learning platform that combines:
+Arivon is an AI-powered adaptive learning platform that combines:
 
 - domain-specific knowledge graphs
 - confidence-aware questioning
 - grill sessions with mentor feedback
 - voice input/output
 - misconception diagnosis
-- resource recommendations when learners struggle
+- targeted resource recommendations when learners struggle
 
 It is designed to feel like a live teaching loop rather than a static quiz app.
 
@@ -23,10 +23,10 @@ It is designed to feel like a live teaching loop rather than a static quiz app.
 
 ```text
 artimes_test/
-	backend/                 # FastAPI API, adaptive logic, DB clients, AI routes
-	frontend/                # Next.js app, components, store, API client
-	docker-compose.yml       # Mongo + Redis + Postgres for local dev
-	start_all.bat            # Optional helper to launch full local stack on Windows
+  backend/                 # FastAPI API, adaptive logic, DB clients, AI routes
+  frontend/                # Next.js app, components, store, API client
+  docker-compose.yml       # Mongo + Redis + Postgres for local dev
+  start_all.bat            # Optional helper to launch full local stack on Windows
 ```
 
 ## Prerequisites
@@ -39,10 +39,8 @@ artimes_test/
 
 Create these files:
 
-- backend/.env
-- frontend/.env
-
-Use placeholder values like below.
+- `backend/.env`
+- `frontend/.env`
 
 ### backend/.env
 
@@ -137,29 +135,29 @@ This script:
 ## Voice Features
 
 - Voice answer capture in Grill mode
-- Speech-to-text via backend /api/grill/voice
-- Text-to-speech via backend /api/grill/speak
-- Secure context is required for browser mic access (localhost recommended)
+- Speech-to-text via backend `/api/grill/voice`
+- Text-to-speech via backend `/api/grill/speak`
+- Secure context is required for browser mic access (`localhost` recommended)
 
 ## Main API Endpoints
 
-- GET /api/health
-- GET /api/graph
-- POST /api/graph/generate
-- POST /api/session/init
-- POST /api/assess
-- POST /api/question
-- POST /api/grill/start
-- POST /api/grill
-- POST /api/grill/complete
-- POST /api/grill/voice
-- POST /api/grill/speak
-- POST /api/explain
-- POST /api/explain/resolve
-- GET /api/resources/{node_id}
-- GET /api/user/{session_id}
-- POST /api/mentor
-- POST /api/mentor/upload
+- `GET /api/health`
+- `GET /api/graph`
+- `POST /api/graph/generate`
+- `POST /api/session/init`
+- `POST /api/assess`
+- `POST /api/question`
+- `POST /api/grill/start`
+- `POST /api/grill`
+- `POST /api/grill/complete`
+- `POST /api/grill/voice`
+- `POST /api/grill/speak`
+- `POST /api/explain`
+- `POST /api/explain/resolve`
+- `GET /api/resources/{node_id}`
+- `GET /api/user/{session_id}`
+- `POST /api/mentor`
+- `POST /api/mentor/upload`
 
 ## Troubleshooting
 
@@ -173,7 +171,7 @@ This script:
 ### Resources do not show
 
 - verify YOUTUBE_API_KEY is set in backend/.env
-- check /api/resources/{node_id} response in backend docs
+- check `/api/resources/{node_id}` response in backend docs
 
 ### Backend or frontend not starting
 
@@ -185,11 +183,11 @@ This script:
 
 ### frontend/package.json
 
-- npm run dev
-- npm run build
-- npm run start
-- npm run lint
-- npm run typecheck
+- `npm run dev`
+- `npm run build`
+- `npm run start`
+- `npm run lint`
+- `npm run typecheck`
 
 ## License
 
