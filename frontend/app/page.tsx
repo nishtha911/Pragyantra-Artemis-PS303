@@ -283,13 +283,13 @@ function HomePageContent() {
     if (isSignedIn && sessionId && !studentProfile && !isLoading) {
       loadUserState();
     }
-  }, [isSignedIn, sessionId, studentProfile, isLoading, loadUserState]);
+  }, [isSignedIn, sessionId, studentProfile, isLoading]);
 
   useEffect(() => {
-    if (isSignedIn && sessionId && screen === "onboarding") {
+    if (isSignedIn && sessionId && screen === "onboarding" && studentProfile) {
       setScreen("dashboard");
     }
-  }, [isSignedIn, sessionId, screen, setScreen]);
+  }, [isSignedIn, sessionId, screen, studentProfile, setScreen]);
 
   useEffect(() => {
     if (isSignedIn && !sessionId && screen === "onboarding") {
@@ -343,9 +343,16 @@ function HomePageContent() {
         onDomainChange={async (nextDomain) => {
           setIsDomainMenuOpen(false);
           if (nextDomain !== domain) {
-            await loadGraph(nextDomain);
+            try {
+              await loadGraph(nextDomain);
+              setScreen("graph");
+            } catch (err) {
+              console.error("Failed to load domain:", err);
+              setScreen("dashboard");
+            }
+          } else {
+            setScreen("graph");
           }
-          setScreen("dashboard");
         }}
       />
 

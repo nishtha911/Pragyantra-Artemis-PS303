@@ -151,7 +151,7 @@ const nodeTypes = { learnNode: LearnNode };
 
 /* ── Main Canvas ── */
 function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: KnowledgeGraphProps) {
-  const { graphState, masteryMap, calibrationScore, fsrsStates, customGraph, activeDomain } = useLearnIQStore(
+  const { graphState, masteryMap, calibrationScore, fsrsStates, customGraph, activeDomain, graphVersion } = useLearnIQStore(
     useShallow((state) => ({
       graphState: state.graphState,
       masteryMap: state.masteryMap,
@@ -159,6 +159,7 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
       fsrsStates: state.fsrsStates,
       customGraph: state.customGraph,
       activeDomain: state.activeDomain,
+      graphVersion: state.graphVersion,
     })),
   );
 
@@ -249,7 +250,7 @@ function KnowledgeGraphCanvas({ onNodeClick, unresolvedNodeIds = [] }: Knowledge
       )}
 
       <ReactFlow
-        key={activeDomain ?? "default"}
+        key={`${activeDomain ?? "default"}:${graphVersion}`}
         nodes={flowNodes}
         edges={flowEdges}
         nodeTypes={nodeTypes}

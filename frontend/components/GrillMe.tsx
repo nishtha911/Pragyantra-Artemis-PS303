@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, CheckCircle2, Flame, Mic, MicOff, Send, Volume2, X, Zap } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   completeGrillSession,
@@ -93,7 +93,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
   const audioChunksRef = useRef<Blob[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const node = getNode(nodeId);
+  const node = useMemo(() => getNode(nodeId), [nodeId]);
   const nodeTitle = node?.title ?? nodeId;
   const domain = studentProfile?.domain ?? "Machine Learning";
 
@@ -122,7 +122,7 @@ export default function GrillMe({ nodeId, onClose }: GrillMeProps) {
         }
       }
     },
-    [sessionId, nodeId, domain, node],
+    [sessionId, nodeId, domain, node?.fallback, node?.description, node?.misconceptions],
   );
 
   useEffect(() => {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import uuid
 from typing import Any
 
 import httpx
@@ -55,7 +56,53 @@ class HaystackClient:
             return {"error": "File too large 200MB", "retryable": False, "status_code": 413}
         if status_code == 429:
             return {"error": "Rate limit exceeded", "retryable": True, "status_code": 429}
+        if status_code in {401, 403}:
+            return {
+                "error": "Haystack auth failed. Check HAYSTACK_API_KEY permissions.",
+                "retryable": False,
+                "status_code": status_code,
+            }
+        if status_code == 404:
+            return {
+                "error": (
+                    "Haystack resource not found. Verify HAYSTACK_WORKSPACE and "
+                    "HAYSTACK_PIPELINE_NAME exist in deepset Cloud."
+                ),
+                "retryable": False,
+                "status_code": 404,
+            }
         return {"error": fallback, "retryable": False, "status_code": status_code}
+
+    def _response_error_message(self, response: httpx.Response, fallback: str) -> str:
+        """Extract a useful error message from non-200 Haystack responses."""
+        detail = ""
+        try:
+            payload = response.json()
+            if isinstance(payload, dict):
+                for key in ("error", "message", "detail", "title"):
+                    value = payload.get(key)
+                    if isinstance(value, str) and value.strip():
+                        detail = value.strip()
+                        break
+                if not detail:
+                    errors = payload.get("errors")
+                    if isinstance(errors, list) and errors:
+                        first = errors[0]
+                        if isinstance(first, str) and first.strip():
+                            detail = first.strip()
+                        if isinstance(first, dict):
+                            value = first.get("message") or first.get("detail")
+                            if isinstance(value, str) and value.strip():
+                                detail = value.strip()
+        except Exception:
+            detail = ""
+
+        if not detail:
+            raw = response.text.strip()
+            if raw:
+                detail = raw[:280]
+
+        return f"{fallback}: {detail}" if detail else fallback
 
     def _extract_file_id(self, payload: Any) -> str | None:
         """Extract a file identifier from common Haystack response shapes."""
@@ -84,11 +131,14 @@ class HaystackClient:
         url = f"{self.base_url}/api/v1/workspaces/{self.workspace}/files"
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                async with asyncio.timeout(120.0):
-                    response = await client.get(url, headers=self._headers())
+                response = await asyncio.wait_for(
+                    client.get(url, headers=self._headers()),
+                    timeout=120.0,
+                )
 
             if response.status_code != 200:
-                error = self._error_payload(response.status_code, "Failed to list files")
+                message = self._response_error_message(response, "Failed to list files")
+                error = self._error_payload(response.status_code, message)
                 logger.warning(
                     "Haystack list_files failed: %s (status=%s)",
                     error["error"],
@@ -133,8 +183,10 @@ class HaystackClient:
         files = {"file": (filename, file_bytes, "application/pdf")}
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                async with asyncio.timeout(120.0):
-                    response = await client.post(url, headers=self._headers(), files=files)
+                response = await asyncio.wait_for(
+                    client.post(url, headers=self._headers(), files=files),
+                    timeout=120.0,
+                )
 
             if response.status_code == 201:
                 payload = response.json()
@@ -156,7 +208,8 @@ class HaystackClient:
                 logger.warning("Duplicate upload detected but existing file id could not be resolved for '%s'", filename)
                 return {"error": "Duplicate file detected but existing file_id could not be resolved.", "status_code": 409}
 
-            error = self._error_payload(response.status_code, "Failed to upload file")
+            message = self._response_error_message(response, "Failed to upload file")
+            error = self._error_payload(response.status_code, message)
             logger.warning("Haystack upload failed for '%s': %s", filename, error)
             return error
         except Exception as e:
@@ -198,15 +251,33 @@ class HaystackClient:
                 if isinstance(role, str) and isinstance(content, str) and role and content:
                     messages.append({"role": role, "content": content})
         messages.append({"content": question, "role": "user"})
-        payload = {"messages": messages}
+        payload = {
+            "messages": messages,
+            # Newer Haystack Cloud chat schema requires these fields.
+            "queries": [question],
+            "search_session_id": str(uuid.uuid4()),
+        }
 
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                async with asyncio.timeout(120.0):
-                    response = await client.post(url, headers=self._headers(), json=payload)
+                response: httpx.Response | None = None
+                for attempt in range(3):
+                    response = await asyncio.wait_for(
+                        client.post(url, headers=self._headers(), json=payload),
+                        timeout=120.0,
+                    )
+                    # 591 means pipeline is spinning up; retry with short backoff.
+                    if response.status_code != 591:
+                        break
+                    if attempt < 2:
+                        await asyncio.sleep(1.0 + attempt)
+
+                if response is None:
+                    return {"answer": "", "documents": [], "error": "Haystack chat request failed"}
 
             if response.status_code != 200:
-                error = self._error_payload(response.status_code, "Haystack chat request failed")
+                message = self._response_error_message(response, "Haystack chat request failed")
+                error = self._error_payload(response.status_code, message)
                 logger.warning("Haystack chat failed (status=%s): %s", response.status_code, error["error"])
                 return {"answer": "", "documents": [], **error}
 

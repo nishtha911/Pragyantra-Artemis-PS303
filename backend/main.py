@@ -406,7 +406,7 @@ async def _generate_dynamic_graph(domain: str, goal: str) -> dict[str, Any]:
     prompt = GRAPH_GENERATOR_USER_TEMPLATE.format(domain=domain, goal=goal)
     try:
         completion = await client.chat.completions.create(
-            model="llama3-70b-8192",
+            model="openai/gpt-oss-120b",
             temperature=0.3,
             messages=[
                 {"role": "system", "content": GRAPH_GENERATOR_SYSTEM_PROMPT},
@@ -794,7 +794,7 @@ async def question(request: QuestionRequest) -> dict[str, Any]:
 
         try:
             completion = await asyncio.wait_for(client.chat.completions.create(
-                    model="llama3-70b-8192",
+                    model="openai/gpt-oss-120b",
                     temperature=0.4,
                     messages=[
                         {"role": "system", "content": QUESTION_SYSTEM_PROMPT},
@@ -906,7 +906,7 @@ async def grill(request: GrillRequest) -> dict[str, Any]:
 
         try:
             completion = await asyncio.wait_for(client.chat.completions.create(
-                    model="llama3-70b-8192",
+                    model="openai/gpt-oss-120b",
                     temperature=0.3,
                     messages=messages,
                 ), timeout=8.0)
@@ -1179,7 +1179,7 @@ async def explain(request: ExplainRequest) -> dict[str, Any]:
 
         try:
             completion = await asyncio.wait_for(client.chat.completions.create(
-                    model="llama3-70b-8192",
+                    model="openai/gpt-oss-120b",
                     temperature=0.2,
                     messages=[
                         {"role": "system", "content": MISCONCEPTION_SYSTEM_PROMPT},
