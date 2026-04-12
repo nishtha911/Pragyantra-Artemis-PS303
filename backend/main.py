@@ -158,11 +158,8 @@ except ModuleNotFoundError:
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
-OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.groq.com/openai/v1").strip()
-STT_MODEL = os.getenv(
-    "OPENAI_STT_MODEL",
-    "whisper-large-v3-turbo" if "groq" in OPENAI_BASE_URL.lower() else "whisper-1",
-).strip()
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip()
+STT_MODEL = os.getenv("OPENAI_STT_MODEL", "whisper-1").strip()
 
 client = AsyncOpenAI(base_url=OPENAI_BASE_URL)
 
@@ -200,7 +197,7 @@ async def _mentor_general_fallback(question: str, domain: str | None = None) -> 
     )
     completion = await asyncio.wait_for(
         client.chat.completions.create(
-            model="openai/gpt-oss-120b",
+            model="gpt-4o",
             temperature=0.3,
             messages=[
                 {"role": "system", "content": system_prompt},
@@ -562,7 +559,7 @@ async def _generate_dynamic_graph(domain: str, goal: str) -> dict[str, Any]:
     prompt = GRAPH_GENERATOR_USER_TEMPLATE.format(domain=domain, goal=goal)
     try:
         completion = await client.chat.completions.create(
-            model="openai/gpt-oss-120b",
+            model="gpt-4o",
             temperature=0.3,
             messages=[
                 {"role": "system", "content": GRAPH_GENERATOR_SYSTEM_PROMPT},
@@ -589,7 +586,7 @@ async def _generate_resource_graph(domain: str, goal: str, resource_text: str) -
     )
     try:
         completion = await client.chat.completions.create(
-            model="openai/gpt-oss-120b",
+            model="gpt-4o",
             temperature=0.25,
             messages=[
                 {"role": "system", "content": RESOURCE_GRAPH_GENERATOR_SYSTEM_PROMPT},
@@ -1351,7 +1348,7 @@ async def question(request: QuestionRequest) -> dict[str, Any]:
 
         try:
             completion = await asyncio.wait_for(client.chat.completions.create(
-                    model="openai/gpt-oss-120b",
+                    model="gpt-4o",
                     temperature=0.4,
                     messages=[
                         {"role": "system", "content": QUESTION_SYSTEM_PROMPT},
@@ -1467,7 +1464,7 @@ async def grill(request: GrillRequest) -> dict[str, Any]:
 
         try:
             completion = await asyncio.wait_for(client.chat.completions.create(
-                    model="openai/gpt-oss-120b",
+                    model="gpt-4o",
                     temperature=0.3,
                     messages=messages,
                 ), timeout=8.0)
@@ -1754,7 +1751,7 @@ async def explain(request: ExplainRequest) -> dict[str, Any]:
 
         try:
             completion = await asyncio.wait_for(client.chat.completions.create(
-                    model="openai/gpt-oss-120b",
+                    model="gpt-4o",
                     temperature=0.2,
                     messages=[
                         {"role": "system", "content": MISCONCEPTION_SYSTEM_PROMPT},
