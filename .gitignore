@@ -1,19 +1,23 @@
-# Node
-node_modules/
-dist/
-.next/
-out/
-build/
+# ── Python Virtual Environments ──────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+.Python
+Pipfile.lock
 
-# Python
+# ── Python Cache & Build Artifacts ───────────────────────────────────────────
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
-.Python
+*.pyd
+*.pyo
 build/
-develop-eggs/
 dist/
+develop-eggs/
 downloads/
 eggs/
 .eggs/
@@ -25,25 +29,131 @@ var/
 wheels/
 share/python-wheels/
 *.egg-info/
-.installed.cfg
 *.egg
+.installed.cfg
 MANIFEST
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+*.cover
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
-# Environments
+# ── Node / Frontend ───────────────────────────────────────────────────────────
+node_modules/
+.next/
+out/
+dist/
+build/
+.turbo/
+.vercel/
+.output/
+.nuxt/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+.yarn/
+package-lock.json
+
+# ── Large / Binary / Media Files ──────────────────────────────────────────────
+*.mp4
+*.mp3
+*.wav
+*.avi
+*.mov
+*.mkv
+*.flac
+*.ogg
+*.webm
+*.zip
+*.tar.gz
+*.tar.bz2
+*.7z
+*.rar
+*.iso
+*.dmg
+*.exe
+*.dll
+*.bin
+*.pkl
+*.pickle
+*.h5
+*.hdf5
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.weights
+*.ckpt
+*.model
+*.joblib
+*.npy
+*.npz
+
+# ── Secrets & Environment ─────────────────────────────────────────────────────
 .env
-.venv
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
+.env.*
+!.env.example
 *.env.local
+*.env.production
+*.env.staging
+secrets.json
+credentials.json
+service_account*.json
+*.pem
+*.key
+*.p12
+*.pfx
 
-# OS/Editor
+# ── Databases & Data Dumps ────────────────────────────────────────────────────
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+*.dump
+*.bson
+data/
+datasets/
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+*.log
+logs/
+*.log.*
+
+# ── OS & Editor Junk ──────────────────────────────────────────────────────────
 .DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
 Thumbs.db
+desktop.ini
 .idea/
 .vscode/
+*.swp
+*.swo
+*~
 
-# Local Dev Scripts
+# ── Docker ────────────────────────────────────────────────────────────────────
+# docker-compose.override.yml
+
+# ── Misc Dev Scripts & Temp Files ─────────────────────────────────────────────
 start_backend_clean.bat
+push_to_github.ps1
+*.txt
+!README.md
+!requirements.txt
+query
+diff_main.txt
+grill_diff.txt
+analyze_voice.txt
+voice_analyze.txt
+voice_analyze_clean.txt
+voice_api.txt
+Memory.md
